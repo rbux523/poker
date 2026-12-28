@@ -40,7 +40,7 @@ import {
   clearActiveGame
 } from '../js/storage.js';
 import { FOCUSED_DRILLS, buildCuratedScenario, gradeDrillAction, generatePreflopDrillScenario, generatePostflopDrillScenario } from '../js/trainers.js';
-import { breakdownChips, buildAiHandSummary } from '../js/ui.js';
+import { breakdownChips, collectPlayedChips, buildAiHandSummary } from '../js/ui.js';
 
 function make6Players(stacks = [200, 200, 200, 200, 200, 200]) {
   const opps = TABLE_PRESETS.casual_home.opponents();
@@ -527,6 +527,20 @@ test('Chip stack breakdown follows exact doubling denominations (Red 1 -> Blue 2
     breakdownChips(135, 5).map((s) => [s.color, s.count]),
     [['black', 1], ['yellow', 1], ['blue', 1], ['red', 1]]
   );
+
+  // Actual played chips in pot: SB(1) + BB(2) + 3 limps(2 each) = 4 Blue + 1 Red (total 9), NOT 1 Yellow + 1 Red!
+  const played = collectPlayedChips([
+    { amount: 1 },
+    { amount: 2 },
+    { amount: 2 },
+    { amount: 2 },
+    { amount: 2 }
+  ], 1);
+  assert.deepEqual(
+    played.map((s) => [s.color, s.count]),
+    [['blue', 4], ['red', 1]]
+  );
+  assert.equal(played.reduce((sum, s) => sum + s.count * s.value, 0), 9);
 });
 
 test('Active mid-hand game state persists and resumes cleanly through LocalStorage', () => {

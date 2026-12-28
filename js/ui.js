@@ -57,15 +57,40 @@ export function breakdownChips(amount, smallBlind = 1) {
 }
 
 /**
- * Renders tactile stacked chip columns for a given chip amount.
+ * Accumulates the actual physical chips played across a list of actions
+ * (e.g., SB 1 Red + BB 1 Blue + 2 limps of 1 Blue each = 3 Blue + 1 Red,
+ * rather than making change into 1 Green + 1 Blue + 1 Red).
  */
-export function renderChipStackHtml(amount, smallBlind = 1, { compact = false, maxPerCol = 6 } = {}) {
-  if (!amount || amount <= 0) return '';
-  const stacks = breakdownChips(amount, smallBlind);
+export function collectPlayedChips(actions = [], smallBlind = 1) {
+  const unit = Math.max(1, Math.round(Number(smallBlind) || 1));
+  const order = [
+    { color: 'black', value: unit * 16, label: 'Black', count: 0 },
+    { color: 'yellow', value: unit * 8, label: 'Yellow', count: 0 },
+    { color: 'green', value: unit * 4, label: 'Green', count: 0 },
+    { color: 'blue', value: unit * 2, label: 'Blue', count: 0 },
+    { color: 'red', value: unit * 1, label: 'Red', count: 0 }
+  ];
+  const byColor = Object.fromEntries(order.map((d) => [d.color, d]));
+
+  for (const act of actions) {
+    if (!act || !act.amount || act.amount <= 0) continue;
+    for (const piece of breakdownChips(act.amount, unit)) {
+      if (byColor[piece.color]) {
+        byColor[piece.color].count += piece.count;
+      }
+    }
+  }
+  return order.filter((d) => d.count > 0);
+}
+
+/**
+ * Renders tactile stacked chip columns from explicit per-color chip counts.
+ */
+export function renderChipCountsHtml(stacks, { compact = false, maxPerCol = 6, maxColsPerColor = 3 } = {}) {
+  if (!stacks || stacks.length === 0) return '';
   const cols = [];
   for (const s of stacks) {
-    // Split tall stacks (> maxPerCol) into side-by-side columns, capping total visual columns cleanly
-    let remaining = Math.min(s.count, maxPerCol * 2);
+    let remaining = Math.min(s.count, maxPerCol * maxColsPerColor);
     while (remaining > 0) {
       const h = Math.min(remaining, maxPerCol);
       remaining -= h;
@@ -77,6 +102,26 @@ export function renderChipStackHtml(amount, smallBlind = 1, { compact = false, m
     }
   }
   return `<div class="chip-stack${compact ? ' compact' : ''}">${cols.join('')}</div>`;
+}
+
+/**
+ * Renders tactile stacked chip columns for a single chip amount.
+ */
+export function renderChipStackHtml(amount, smallBlind = 1, { compact = false, maxPerCol = 6 } = {}) {
+  if (!amount || amount <= 0) return '';
+  return renderChipCountsHtml(breakdownChips(amount, smallBlind), { compact, maxPerCol });
+}
+
+/**
+ * Renders the pot using the actual chips pushed in across all actions so far.
+ */
+export function renderPotChipsHtml(state, { compact = false, maxPerCol = 6 } = {}) {
+  if (!state || !state.pot || state.pot <= 0) return '';
+  const played = collectPlayedChips(state.actions || [], state.smallBlind);
+  if (played.length === 0) {
+    return renderChipStackHtml(state.pot, state.smallBlind, { compact, maxPerCol });
+  }
+  return renderChipCountsHtml(played, { compact, maxPerCol, maxColsPerColor: 3 });
 }
 
 export function renderChipLegend(container, smallBlind = 1) {
@@ -168,10 +213,16 @@ export function renderTableSeats(container, state, { revealShowdownCards = false
       const avatarHtml = p.avatar
         ? `<img class="seat-avatar" src="${escapeHtml(p.avatar)}" alt="${escapeHtml(p.name)}" decoding="async">`
         : '';
+      const seatStreetActions = (state.actions || []).filter(
+        (a) => a.street === state.street && a.seat === p.seat && a.amount > 0
+      );
+      const seatChips = seatStreetActions.length
+        ? collectPlayedChips(seatStreetActions, state.smallBlind)
+        : breakdownChips(p.currentBet, state.smallBlind);
       const betChipsHtml =
         p.currentBet > 0
           ? `<div class="seat-bet-chips" aria-label="${escapeHtml(p.name)} bet ${p.currentBet}">
-               ${renderChipStackHtml(p.currentBet, state.smallBlind, { compact: true, maxPerCol: 5 })}
+               ${renderChipCountsHtml(seatChips, { compact: true, maxPerCol: 5, maxColsPerColor: 2 })}
                <span class="seat-bet-amt">${p.currentBet}</span>
              </div>`
           : '';
