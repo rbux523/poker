@@ -336,17 +336,17 @@ export function captureDecisionSnapshot(state, seat, chosenAction) {
   const streetActions = state.actions.filter((a) => a.street === state.street);
 
   // Count limpers and raises before Hero preflop
-  const voluntaryPreflop = preflopActions.filter((a) => !['sb', 'bb'].includes(a.type));
+  const voluntaryPreflop = preflopActions.filter((a) => !['sb', 'bb', 'rebuy', 'uncalled_return'].includes(a.type));
   const limpersBefore = voluntaryPreflop.filter((a) => a.type === 'limp').length;
   const raisesBefore = voluntaryPreflop.filter((a) => a.type === 'raise' || a.type === 'reraise' || a.type === 'allin_raise').length;
 
-  // Players behind Hero who have not acted yet on this street
+  // Players behind Hero who still have to act on this street (STRICTLY excluding Hero!)
   const orderAfterHero = getClockwiseSeats(state.players, seat);
   const playersLeftToAct = [];
   for (const s of orderAfterHero) {
+    if (s === seat) continue;
     const other = state.players[s];
     if (other.sittingOut || other.folded || other.allIn) continue;
-    // In preflop, BB/SB after BTN still get to act; stop once we reach someone who already acted at currentBet
     if (!other.hasActedThisStreet || other.currentBet < state.currentBet) {
       playersLeftToAct.push({
         seat: other.seat,
@@ -359,14 +359,40 @@ export function captureDecisionSnapshot(state, seat, chosenAction) {
     }
   }
 
-  // Last aggressor on current street (and preflop aggressor)
+  // Distinct player counts (Section 17)
+  const playersInHandCount = activePlayers.length;
+  const opponentsAllInCount = activeOpponents.filter((o) => o.allIn).length;
+  const opponentsAbleToActCount = activeOpponents.filter((o) => !o.allIn).length;
+
+  // Street betting timeline: separate original bet, raises, callers, and pot before original bet (Section 15)
   const streetAggressors = streetActions.filter((a) =>
     ['bet', 'raise', 'reraise', 'allin_raise', 'allin_bet'].includes(a.type)
   );
+  const firstBetAction = streetAggressors[0] || null;
   const lastAggressorAction = streetAggressors[streetAggressors.length - 1] || null;
   const preflopAggressorAction = [...preflopActions]
     .reverse()
     .find((a) => ['raise', 'reraise', 'allin_raise'].includes(a.type)) || null;
+
+  const potBeforeOriginalBet = firstBetAction
+    ? (firstBetAction.potBefore ?? Math.max(1, state.pot - streetActions.reduce((s, a) => s + (a.amount || 0), 0)))
+    : state.pot;
+  const originalBetSize = firstBetAction ? (firstBetAction.toAmount || firstBetAction.amount || 0) : 0;
+  const originalBetPctOfPot = firstBetAction && potBeforeOriginalBet > 0
+    ? Number(((originalBetSize / potBeforeOriginalBet) * 100).toFixed(1))
+    : 0;
+  const potBeforeLastAgg = lastAggressorAction
+    ? (lastAggressorAction.potBefore ?? potBeforeOriginalBet)
+    : state.pot;
+  const lastAggAmount = lastAggressorAction ? (lastAggressorAction.amount || 0) : 0;
+  const lastAggPctOfPot = lastAggressorAction && potBeforeLastAgg > 0
+    ? Number(((lastAggAmount / potBeforeLastAgg) * 100).toFixed(1))
+    : 0;
+  const streetCallersAfterLastAgg = lastAggressorAction
+    ? streetActions
+        .slice(streetActions.lastIndexOf(lastAggressorAction) + 1)
+        .filter((a) => a.type === 'call').length
+    : 0;
 
   // Determine whether Hero is in position postflop (acts last among remaining non-folded players)
   const postflopOrder = getClockwiseSeats(state.players, state.buttonSeat).filter(
@@ -393,7 +419,19 @@ export function captureDecisionSnapshot(state, seat, chosenAction) {
     smallBlind: state.smallBlind,
     effectiveStack,
     spr: state.pot > 0 ? Number((Math.min(hero.stack, effectiveStack) / state.pot).toFixed(2)) : 0,
+    playersInHandCount,
     activeOpponentCount: activeOpponents.length,
+    opponentsAllInCount,
+    opponentsAbleToActCount,
+    playersYetToActCount: playersLeftToAct.length,
+    potBeforeOriginalBet,
+    originalBetSize,
+    originalBetPctOfPot,
+    potBeforeLastAgg,
+    lastAggAmount,
+    lastAggPctOfPot,
+    streetAggressorCount: streetAggressors.length,
+    streetCallersAfterLastAgg,
     isInPosition,
     isOutOfPosition,
     limpersBefore,
@@ -633,6 +671,8 @@ export function applyAction(state, { type, amount = 0 }) {
     decisionSnapshots.push(captureDecisionSnapshot(state, seat, normalizedChoice));
   }
 
+  // Record exact pot BEFORE this action so bet-size percentages are always accurate
+  actionRecord.potBefore = state.pot;
   actions.push(actionRecord);
   const pot = players.reduce((sum, pl) => sum + pl.totalBet, 0);
   const heroFolded = state.heroFolded || (p.isHuman && p.folded);
@@ -648,10 +688,10 @@ export function applyAction(state, { type, amount = 0 }) {
     heroFolded
   };
 
-  // Check if only one non-folded player remains -> immediate win
+  // Check if only one non-folded player remains -> return any uncalled bet and finish
   const remaining = players.filter((pl) => !pl.sittingOut && !pl.folded);
   if (remaining.length === 1) {
-    return finishHand(nextState);
+    return finishHand(returnUncalledStreetBet(nextState));
   }
 
   // Check if betting round is complete
@@ -660,8 +700,69 @@ export function applyAction(state, { type, amount = 0 }) {
     return { ...nextState, actorSeat: nextActor };
   }
 
+  // Return any uncalled bet/raise excess on this street before advancing (e.g. turn bet folded while someone is all-in!)
+  const settledState = returnUncalledStreetBet(nextState);
+
   // Advance street (or run out if <= 1 player can still bet)
-  return advanceStreet(nextState);
+  return advanceStreet(settledState);
+}
+
+/**
+ * Returns any uncalled portion of a bet or raise on the current street back to the bettor
+ * so it is NEVER counted inside the contested pot (Section 18).
+ */
+export function returnUncalledStreetBet(state) {
+  const withStreetBet = state.players.filter((p) => p.currentBet > 0);
+  if (withStreetBet.length === 0) return state;
+
+  // Find highest currentBet and second-highest currentBet across ALL players on this street
+  let highest = 0;
+  let highestSeat = -1;
+  let secondHighest = 0;
+  for (const p of state.players) {
+    if (p.currentBet > highest) {
+      secondHighest = highest;
+      highest = p.currentBet;
+      highestSeat = p.seat;
+    } else if (p.currentBet > secondHighest) {
+      secondHighest = p.currentBet;
+    }
+  }
+
+  const uncalled = highest - secondHighest;
+  if (uncalled <= 0 || highestSeat < 0) return state;
+
+  const players = state.players.map((p) => {
+    if (p.seat !== highestSeat) return p;
+    return {
+      ...p,
+      stack: p.stack + uncalled,
+      currentBet: p.currentBet - uncalled,
+      totalBet: p.totalBet - uncalled,
+      allIn: false
+    };
+  });
+  const owner = players[highestSeat];
+  const actions = state.actions.concat({
+    street: state.street,
+    seat: owner.seat,
+    name: owner.name,
+    position: owner.position,
+    type: 'uncalled_return',
+    amount: 0,
+    returnedAmount: uncalled,
+    toAmount: owner.currentBet,
+    isAllIn: false
+  });
+  const pot = players.reduce((sum, pl) => sum + pl.totalBet, 0);
+
+  return {
+    ...state,
+    players,
+    pot,
+    currentBet: secondHighest,
+    actions
+  };
 }
 
 function findNextActorInRound(state, lastSeat) {
@@ -778,6 +879,7 @@ export function formatActionLog(state) {
     let text = `${a.name} (${a.position}) `;
     switch (a.type) {
       case 'rebuy': text += `buys back in for ${formatMoney(a.rebuyAmount || 1000)}`; break;
+      case 'uncalled_return': text += `is returned uncalled bet of ${formatMoney(a.returnedAmount || 0)}`; break;
       case 'sb': text += `posts SB ${formatMoney(a.amount)}`; break;
       case 'bb': text += `posts BB ${formatMoney(a.amount)}`; break;
       case 'fold': text += 'folds'; break;

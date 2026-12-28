@@ -13,72 +13,92 @@ export const CHART_SCENARIOS = [
   {
     id: 'rfi_utg',
     label: 'Unopened — UTG (6-Handed)',
-    ruleSummary: 'First to act with 5 players behind you. Focus on strong pairs (77+), strong broadways, and suited Aces/Kings that dominate calling-station ranges.',
+    ruleSummary: 'First to act with 5 players behind you. Focus on strong pairs (77+), strong broadways (AJo+ baseline, ATo borderline), and suited Aces/Kings that dominate loose calling ranges. Avoid weak offsuit Aces (A9o-) and low offsuit connectors (98o-).',
     buildSnapshot: (heroCards, opps) => ({
-      street: 'preflop', heroPosition: 'UTG', heroCards, pot: 3, toCall: 2, currentBet: 2,
-      bigBlind: 2, effectiveStack: 200, limpersBefore: 0, raisesBefore: 0,
-      opponentsInHand: opps, playersLeftToAct: opps, legalActions: { canRaise: true }
+      street: 'preflop', heroPosition: 'UTG', heroCards, pot: 15, toCall: 10, currentBet: 10,
+      bigBlind: 10, smallBlind: 5, effectiveStack: 1000, limpersBefore: 0, raisesBefore: 0,
+      opponentsInHand: opps, playersLeftToAct: opps, playersYetToActCount: opps.length, legalActions: { canRaise: true }
     })
   },
   {
     id: 'rfi_hj',
     label: 'Unopened — HJ (Middle Position)',
-    ruleSummary: 'Four players left to act. Widen into medium pairs (55+), all suited Aces, suited broadways, and strong offsuit broadways.',
+    ruleSummary: 'Four players left to act. Widen into medium pairs (55+), suited Aces, suited broadways, and playable broadways like ATo+ and KJo+.',
     buildSnapshot: (heroCards, opps) => ({
-      street: 'preflop', heroPosition: 'HJ', heroCards, pot: 3, toCall: 2, currentBet: 2,
-      bigBlind: 2, effectiveStack: 200, limpersBefore: 0, raisesBefore: 0,
-      opponentsInHand: opps, playersLeftToAct: opps.slice(0, 4), legalActions: { canRaise: true }
+      street: 'preflop', heroPosition: 'HJ', heroCards, pot: 15, toCall: 10, currentBet: 10,
+      bigBlind: 10, smallBlind: 5, effectiveStack: 1000, limpersBefore: 0, raisesBefore: 0,
+      opponentsInHand: opps, playersLeftToAct: opps.slice(0, 4), playersYetToActCount: 4, legalActions: { canRaise: true }
     })
   },
   {
     id: 'rfi_co',
     label: 'Unopened — CO (Cutoff)',
-    ruleSummary: 'Only BTN and blinds remain. Open all pocket pairs, suited connectors, suited Aces, suited Kings (K7s+), and solid broadways.',
+    ruleSummary: 'Only BTN and blinds (3 players) remain. Open all pocket pairs, suited connectors, suited Aces, suited Kings (K7s+), and solid broadways.',
     buildSnapshot: (heroCards, opps) => ({
-      street: 'preflop', heroPosition: 'CO', heroCards, pot: 3, toCall: 2, currentBet: 2,
-      bigBlind: 2, effectiveStack: 200, limpersBefore: 0, raisesBefore: 0,
-      opponentsInHand: opps, playersLeftToAct: opps.slice(0, 3), legalActions: { canRaise: true }
+      street: 'preflop', heroPosition: 'CO', heroCards, pot: 15, toCall: 10, currentBet: 10,
+      bigBlind: 10, smallBlind: 5, effectiveStack: 1000, limpersBefore: 0, raisesBefore: 0,
+      opponentsInHand: opps, playersLeftToAct: opps.slice(0, 3), playersYetToActCount: 3, legalActions: { canRaise: true }
     })
   },
   {
     id: 'rfi_btn',
     label: 'Unopened — BTN (Button)',
-    ruleSummary: 'Guaranteed postflop position! Widest opening range: pairs, suited Aces/Kings/Queens, suited connectors & one-gappers, and playable broadways.',
+    ruleSummary: 'Guaranteed postflop position with only 2 blinds behind! Widest opening range: pairs, suited Aces/Kings/Queens, suited connectors & one-gappers, and playable broadways.',
     buildSnapshot: (heroCards, opps) => ({
-      street: 'preflop', heroPosition: 'BTN', heroCards, pot: 3, toCall: 2, currentBet: 2,
-      bigBlind: 2, effectiveStack: 200, limpersBefore: 0, raisesBefore: 0,
-      opponentsInHand: opps, playersLeftToAct: opps.slice(0, 2), legalActions: { canRaise: true }
+      street: 'preflop', heroPosition: 'BTN', heroCards, pot: 15, toCall: 10, currentBet: 10,
+      bigBlind: 10, smallBlind: 5, effectiveStack: 1000, limpersBefore: 0, raisesBefore: 0,
+      opponentsInHand: opps, playersLeftToAct: opps.slice(0, 2), playersYetToActCount: 2, legalActions: { canRaise: true }
     })
   },
   {
     id: 'vs_one_limper_btn',
     label: 'Vs 1 Limper — Button',
-    ruleSummary: 'Isolate strong high-card hands and medium-to-high pairs (~4 BB) to punish a capped limping range. Small pairs & suited connectors can selectively overlimp deep.',
+    ruleSummary: 'Isolate strong high-card hands and medium-to-high pairs (~4 BB) to punish a wide, capped limping range. Small pairs & suited connectors can selectively overlimp deep.',
     buildSnapshot: (heroCards, opps) => ({
-      street: 'preflop', heroPosition: 'BTN', heroCards, pot: 5, toCall: 2, currentBet: 2,
-      bigBlind: 2, effectiveStack: 200, limpersBefore: 1, raisesBefore: 0,
-      opponentsInHand: opps, playersLeftToAct: opps.slice(0, 2), legalActions: { canRaise: true }
+      street: 'preflop', heroPosition: 'BTN', heroCards, pot: 25, toCall: 10, currentBet: 10,
+      bigBlind: 10, smallBlind: 5, effectiveStack: 1000, limpersBefore: 1, raisesBefore: 0,
+      opponentsInHand: opps, playersLeftToAct: opps.slice(0, 2), playersYetToActCount: 2, legalActions: { canRaise: true }
     })
   },
   {
     id: 'vs_multi_limpers_btn',
     label: 'Vs 3 Limpers — Button (Home Game)',
-    ruleSummary: 'Tighten your isolation raises to strong linear value hands (sized ~6 BB). Overlimp deep-stack nut-making hands (small pairs, suited Aces, suited connectors) in position; fold dominated offsuit junk like A6o.',
+    ruleSummary: 'Tighten your isolation raises to strong linear value hands (sized ~5–6 BB over 3 limpers). Overlimp deep-stack nut-making hands (small pairs, suited Aces, suited connectors) in position; fold dominated offsuit junk like A6o.',
     buildSnapshot: (heroCards, opps) => ({
-      street: 'preflop', heroPosition: 'BTN', heroCards, pot: 9, toCall: 2, currentBet: 2,
-      bigBlind: 2, effectiveStack: 200, limpersBefore: 3, raisesBefore: 0,
-      opponentsInHand: opps, playersLeftToAct: opps.slice(0, 2), legalActions: { canRaise: true }
+      street: 'preflop', heroPosition: 'BTN', heroCards, pot: 45, toCall: 10, currentBet: 10,
+      bigBlind: 10, smallBlind: 5, effectiveStack: 1000, limpersBefore: 3, raisesBefore: 0,
+      opponentsInHand: opps, playersLeftToAct: opps.slice(0, 2), playersYetToActCount: 2, legalActions: { canRaise: true }
+    })
+  },
+  {
+    id: 'sb_vs_limpers',
+    label: 'Small Blind vs 3 Limpers (Discounted Completion)',
+    ruleSummary: 'You already posted half a blind ($0.05 to win $0.45 = 9:1 pot odds) with only 1 passive BB behind. Completing with playable broadways (like KJo), pairs, suited Aces, and suited connectors is reasonable—unlike open-limping early—while premiums still raise for value.',
+    buildSnapshot: (heroCards, opps) => ({
+      street: 'preflop', heroPosition: 'SB', heroCards, pot: 45, toCall: 5, currentBet: 10, heroCurrentBet: 5,
+      bigBlind: 10, smallBlind: 5, effectiveStack: 1000, limpersBefore: 3, raisesBefore: 0,
+      opponentsInHand: opps.slice(0, 4), playersLeftToAct: opps.slice(0, 1), playersYetToActCount: 1, legalActions: { canRaise: true }
+    })
+  },
+  {
+    id: 'bb_vs_limpers',
+    label: 'Big Blind vs 3 Limpers (Free Flop / Value Raise)',
+    ruleSummary: 'You already posted the big blind and can see the flop for free. Raise strong value hands (~5–6 BB) against calling stations, and generally check speculative or playable hands (like A6s) to realize equity without bloating a multiway pot early.',
+    buildSnapshot: (heroCards, opps) => ({
+      street: 'preflop', heroPosition: 'BB', heroCards, pot: 45, toCall: 0, currentBet: 10, heroCurrentBet: 10,
+      bigBlind: 10, smallBlind: 5, effectiveStack: 1000, limpersBefore: 3, raisesBefore: 0,
+      opponentsInHand: opps.slice(0, 3), playersLeftToAct: [], playersYetToActCount: 0, legalActions: { canCheck: true, canRaise: true }
     })
   },
   {
     id: 'facing_raise_co',
     label: 'Facing a 3 BB Raise — Cutoff',
-    ruleSummary: '3-bet premiums (JJ+, AK, AQs) for value, call playable pairs (deep set-mining) and strong broadways, and fold easily dominated offsuit hands.',
+    ruleSummary: '3-bet premiums (JJ+, AK, AQs) for value, call playable pairs (deep set-mining; ~11.8% flop set rate with ~15–20× stack-to-call heuristic) and strong broadways, and fold easily dominated offsuit hands.',
     buildSnapshot: (heroCards, opps) => ({
-      street: 'preflop', heroPosition: 'CO', heroCards, pot: 9, toCall: 6, currentBet: 6,
-      bigBlind: 2, effectiveStack: 200, limpersBefore: 0, raisesBefore: 1,
-      opponentsInHand: opps, playersLeftToAct: opps.slice(0, 3),
-      preflopAggressor: { seat: 4, name: opps[3]?.name || 'Greg', type: 'raise' },
+      street: 'preflop', heroPosition: 'CO', heroCards, pot: 45, toCall: 30, currentBet: 30,
+      bigBlind: 10, smallBlind: 5, effectiveStack: 1000, limpersBefore: 0, raisesBefore: 1,
+      opponentsInHand: opps, playersLeftToAct: opps.slice(0, 3), playersYetToActCount: 3,
+      preflopAggressor: { seat: 4, name: opps[3]?.name || 'Priya', type: 'raise' },
       streetActions: [], legalActions: { canRaise: true }
     })
   }
@@ -118,6 +138,7 @@ export function buildMatrixForScenario(scenarioId, opponents = TABLE_PRESETS.cas
         notation,
         primary: rec.primary,
         acceptable: rec.acceptable,
+        marginal: rec.marginalActions || [],
         principle: rec.principle,
         explanation: rec.explanation,
         closeSpot: rec.closeSpot

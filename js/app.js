@@ -918,6 +918,12 @@ class PokerTrainerApp {
         return `${r.name} (${formatMoney(r.amount)}): <strong>${escapeHtml(names)}</strong> — ${escapeHtml(r.winningLabel)}`;
       })
       .join('<br>');
+    const uncalledEvents = (st.actions || []).filter((a) => a.type === 'uncalled_return' && a.returnedAmount > 0);
+    const uncalledLine = uncalledEvents.length
+      ? `<div style="font-size:12.5px;color:var(--text-muted);margin-top:4px;">${uncalledEvents
+          .map((u) => `Uncalled bet of ${formatMoney(u.returnedAmount)} returned to ${escapeHtml(u.name)} (excluded from contested pot).`)
+          .join('<br>')}</div>`
+      : '';
 
     let extraFoldTools = '';
     let processReminder = '';
@@ -957,7 +963,7 @@ class PokerTrainerApp {
 
     this.el.reviewOutcomeBanner.innerHTML = `
       <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;">
-        <div style="font-size:14px;line-height:1.5;">${mainPotLine}</div>
+        <div style="font-size:14px;line-height:1.5;">${mainPotLine}${uncalledLine}</div>
         <div style="font-family:var(--font-mono);font-weight:800;font-size:16px;color:${net >= 0 ? 'var(--good)' : 'var(--mistake)'};">
           Your Net: ${formatMoney(net, { signed: true })}
         </div>
@@ -1041,7 +1047,8 @@ class PokerTrainerApp {
         this.lastEquityMap[res.key] = res;
         const slot = this.el.reviewDecisions.querySelector(`[data-equity-slot="${res.key}"]`);
         if (slot) {
-          slot.innerHTML = `Est. Range Equity: <strong>${res.equityPct}%</strong>`;
+          slot.innerHTML = `Est. Range Equity: <strong>${res.equityPct}%</strong> <span style="opacity:0.75;">(approx., ${res.iterations} sims)</span>`;
+          if (res.methodology) slot.title = res.methodology;
         }
       }
       this.updateAiSummaryBoxes();

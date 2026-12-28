@@ -67,20 +67,38 @@ export function breakdownChips(amount, smallBlind = 5) {
  * (e.g., SB 1 Red (5¢) + BB 1 Blue (10¢) + 2 limps of 1 Blue (10¢) each = 3 Blue + 1 Red,
  * rather than making change into 1 Green + 1 Blue).
  */
-export function collectPlayedChips(actions = [], smallBlind = 5) {
+export function collectPlayedChips(actions = [], smallBlind = 5, targetPot = null) {
   const order = getChipDenominations(smallBlind).map((d) => ({ ...d, count: 0 }));
   const unit = order[order.length - 1].value;
   const byColor = Object.fromEntries(order.map((d) => [d.color, d]));
 
+  let netTotal = 0;
   for (const act of actions) {
-    if (!act || !act.amount || act.amount <= 0) continue;
+    if (!act) continue;
+    if (act.type === 'uncalled_return' && act.returnedAmount > 0) {
+      netTotal -= act.returnedAmount;
+      for (const piece of breakdownChips(act.returnedAmount, unit)) {
+        if (byColor[piece.color]) {
+          byColor[piece.color].count = Math.max(0, byColor[piece.color].count - piece.count);
+        }
+      }
+      continue;
+    }
+    if (!act.amount || act.amount <= 0) continue;
+    netTotal += act.amount;
     for (const piece of breakdownChips(act.amount, unit)) {
       if (byColor[piece.color]) {
         byColor[piece.color].count += piece.count;
       }
     }
   }
-  return order.filter((d) => d.count > 0);
+  const active = order.filter((d) => d.count > 0);
+  const chipSum = active.reduce((acc, d) => acc + d.count * d.value, 0);
+  const expected = targetPot !== null ? targetPot : Math.max(0, netTotal);
+  if (expected > 0 && chipSum !== expected) {
+    return breakdownChips(expected, unit);
+  }
+  return active;
 }
 
 /**
@@ -117,7 +135,7 @@ export function renderChipStackHtml(amount, smallBlind = 5, { compact = false, m
  */
 export function renderPotChipsHtml(state, { compact = false, maxPerCol = 6 } = {}) {
   if (!state || !state.pot || state.pot <= 0) return '';
-  const played = collectPlayedChips(state.actions || [], state.smallBlind);
+  const played = collectPlayedChips(state.actions || [], state.smallBlind, state.pot);
   if (played.length === 0) {
     return renderChipStackHtml(state.pot, state.smallBlind, { compact, maxPerCol });
   }
@@ -294,6 +312,12 @@ export function renderDecisionCardHtml(review, { showActualEquityNote = null } =
   mathChips.push(`<span class="math-chip">Pot: <strong>${formatMoney(review.pot)}</strong></span>`);
   if (review.toCall > 0) {
     mathChips.push(`<span class="math-chip">To Call: <strong>${formatMoney(review.toCall)}</strong></span>`);
+    if (review.stats?.originalBetPct > 0 && review.street !== 'preflop') {
+      const priorTitle = review.stats.potBeforeOriginalBet
+        ? `Original bet relative to ${formatMoney(review.stats.potBeforeOriginalBet)} pot before the bet (excluding subsequent calls)`
+        : 'Bet size relative to pot immediately before the bet';
+      mathChips.push(`<span class="math-chip" title="${escapeHtml(priorTitle)}">Bet Size: <strong>${review.stats.originalBetPct}% pot</strong></span>`);
+    }
     if (review.stats?.potOdds) {
       mathChips.push(`<span class="math-chip">Pot Odds: <strong>${review.stats.potOdds.ratioLabel}</strong> (Need <strong>${review.stats.potOdds.requiredEquityPct}%</strong>)</span>`);
     }
@@ -308,22 +332,31 @@ export function renderDecisionCardHtml(review, { showActualEquityNote = null } =
     mathChips.push(`<span class="math-chip">Made Hand: <strong>${escapeHtml(review.madeHand)}</strong></span>`);
   }
   if (review.stats?.outs > 0) {
-    const dirtyTxt = review.stats.dirtyOuts > 0 ? ` (${review.stats.dirtyOuts} dirty → ~${review.stats.cleanOuts} clean)` : '';
+    const dirtyTxt = review.stats.dirtyOuts > 0 ? ` (${review.stats.dirtyOuts} dirty → ${review.stats.cleanOuts} clean)` : '';
     mathChips.push(`<span class="math-chip">Draw Outs: <strong>${review.stats.outs}${dirtyTxt}</strong></span>`);
     mathChips.push(`<span class="math-chip">Next Card: <strong>${review.stats.nextCardProbPct}%</strong>${review.street === 'flop' ? ` · By River: <strong>${review.stats.byRiverProbPct}%</strong> (Rule of 4 ≈ ${review.stats.ruleOf4Or2Pct}%)` : ` (Rule of 2 ≈ ${review.stats.ruleOf4Or2Pct}%)`}</span>`);
   }
   if (review.stats?.rangeEquity) {
-    mathChips.push(`<span class="math-chip" title="Monte Carlo against plausible opponent ranges from public info only">Est. Range Equity: <strong>${review.stats.rangeEquity.equityPct}%</strong></span>`);
+    const eq = review.stats.rangeEquity;
+    const eqTitle = eq.methodology || 'Approximate Monte Carlo equity against plausible opponent ranges from public info only';
+    mathChips.push(`<span class="math-chip" title="${escapeHtml(eqTitle)}">Est. Range Equity: <strong>${eq.equityPct}%</strong> <span style="opacity:0.75;">(approx., ${eq.iterations || 380} sims)</span></span>`);
   } else {
     mathChips.push(`<span class="math-chip" data-equity-slot="${review.decisionIndex}">Est. Range Equity: <strong>Calculating…</strong></span>`);
   }
 
   const altHtml = review.acceptableLabels?.length
-    ? `<div class="compare-box"><div class="label">Reasonable Alternatives</div><div class="val">${escapeHtml(review.acceptableLabels.join(', '))}</div></div>`
+    ? `<div class="compare-box"><div class="label">Good Alternatives</div><div class="val">${escapeHtml(review.acceptableLabels.join(', '))}</div></div>`
+    : '';
+  const marginalHtml = review.marginalLabels?.length
+    ? `<div class="compare-box"><div class="label">Marginal Options</div><div class="val" style="color:#ffd479;">${escapeHtml(review.marginalLabels.join(', '))}</div></div>`
     : '';
 
-  const dirtyListHtml = review.stats?.dirtyOutNotes?.length
-    ? `<div style="font-size:12px;color:#ffd479;">Dirty-out cautions: ${escapeHtml(review.stats.dirtyOutNotes.join(' · '))}</div>`
+  const allCautions = [
+    ...(review.stats?.dirtyOutNotes || []),
+    ...(review.stats?.drawCautions || [])
+  ];
+  const dirtyListHtml = allCautions.length
+    ? `<div style="font-size:12px;color:#ffd479;">Draw & outs cautions: ${escapeHtml(allCautions.join(' · '))}</div>`
     : '';
 
   const sourcesHtml = (review.sources || [])
@@ -360,10 +393,11 @@ export function renderDecisionCardHtml(review, { showActualEquityNote = null } =
           <div class="val">${escapeHtml(review.chosenLabel)}</div>
         </div>
         <div class="compare-box">
-          <div class="label">Recommended Baseline</div>
+          <div class="label">Preferred Baseline</div>
           <div class="val" style="color:var(--brass-bright);">${escapeHtml(review.recommendedLabel)}</div>
         </div>
         ${altHtml}
+        ${marginalHtml}
       </div>
 
       <div class="principle-callout">
@@ -558,7 +592,7 @@ export function renderReferenceView(container, { scenarioId = 'rfi_utg', selecte
           <select id="chart-scenario-select" class="select-input">${scenarioOptions}</select>
           <div class="legend-row">
             <span><span class="legend-swatch" style="background:#1e7c52;"></span>Raise / Iso / 3-Bet</span>
-            <span><span class="legend-swatch" style="background:#26608a;"></span>Call / Overlimp</span>
+            <span><span class="legend-swatch" style="background:#26608a;"></span>Call / Complete / Check</span>
             <span><span class="legend-swatch" style="background:#1d252e;border:1px solid #455;"></span>Fold</span>
           </div>
         </div>
@@ -572,7 +606,8 @@ export function renderReferenceView(container, { scenarioId = 'rfi_utg', selecte
           <div class="card-box" style="background:var(--bg-card);">
             <span class="eyebrow">Selected Hand</span>
             <h2 style="margin:4px 0 6px;">${escapeHtml(flatSelected.notation)} — <span style="color:var(--brass-bright);text-transform:uppercase;">${escapeHtml(flatSelected.primary)}</span></h2>
-            ${flatSelected.acceptable.length ? `<div style="font-size:12.5px;color:#9ad2ff;margin-bottom:8px;">Reasonable alternative: <strong>${escapeHtml(flatSelected.acceptable.join(', '))}</strong></div>` : ''}
+            ${flatSelected.acceptable.length ? `<div style="font-size:12.5px;color:#9ad2ff;margin-bottom:6px;">Good alternative: <strong>${escapeHtml(flatSelected.acceptable.join(', '))}</strong></div>` : ''}
+            ${flatSelected.marginal?.length ? `<div style="font-size:12.5px;color:#ffd479;margin-bottom:8px;">Marginal option: <strong>${escapeHtml(flatSelected.marginal.join(', '))}</strong></div>` : ''}
             <p style="font-size:13.5px;line-height:1.5;margin:0 0 10px;">${escapeHtml(flatSelected.explanation)}</p>
             <div style="font-size:12px;color:var(--text-muted);"><strong>Principle:</strong> ${escapeHtml(flatSelected.principle)}</div>
           </div>
@@ -730,6 +765,9 @@ export function renderActionSummaryLine(state) {
     }
     return 'Blinds posted — action begins preflop.';
   }
+  if (last.type === 'uncalled_return') {
+    return `Uncalled bet of ${formatMoney(last.returnedAmount)} returned to ${last.name}.`;
+  }
   const verbMap = {
     fold: 'folded',
     check: 'checked',
@@ -828,6 +866,10 @@ export function buildAiHandSummary(state, {
       const winners = potRes.winnerSeats.map((s) => state.players[s].name).join(' & ');
       lines.push(`- ${potRes.name} (${formatMoney(potRes.amount)}): Won by ${winners} (${potRes.winningLabel})`);
     }
+    const uncalledEvents = (state.actions || []).filter((a) => a.type === 'uncalled_return' && a.returnedAmount > 0);
+    for (const u of uncalledEvents) {
+      lines.push(`- Uncalled bet returned: ${formatMoney(u.returnedAmount)} returned to ${u.name} (excluded from contested pot)`);
+    }
     lines.push(`- Your net: ${formatMoney(net, { signed: true })}`);
 
     const revealed = state.players.filter(
@@ -852,12 +894,15 @@ export function buildAiHandSummary(state, {
       const boardTxt = rev.board?.length ? formatCards(rev.board) : 'Preflop';
       lines.push(`${idx + 1}. **${rev.street.toUpperCase()} (${rev.heroPosition})** — Board: ${boardTxt} | Pot: ${formatMoney(rev.pot)} | To Call: ${formatMoney(rev.toCall)}`);
       lines.push(`   - My decision: **${rev.chosenLabel}**`);
-      lines.push(`   - App coach assessment: **${rev.assessmentMeta?.label || rev.assessment}** (Recommended: ${rev.recommendedLabel}${rev.acceptableLabels?.length ? `; Alternatives: ${rev.acceptableLabels.join(', ')}` : ''})`);
+      lines.push(`   - App coach assessment: **${rev.assessmentMeta?.label || rev.assessment}** (Preferred: ${rev.recommendedLabel}${rev.acceptableLabels?.length ? `; Good alternatives: ${rev.acceptableLabels.join(', ')}` : ''}${rev.marginalLabels?.length ? `; Marginal: ${rev.marginalLabels.join(', ')}` : ''})`);
       if (rev.madeHand) lines.push(`   - Hand / Draws: ${rev.madeHand}${rev.draws?.length ? ` + ${rev.draws.join(', ')}` : ''}`);
+      const betPctTxt = rev.stats?.originalBetPct > 0 && rev.street !== 'preflop'
+        ? `Original bet ${rev.stats.originalBetPct}% of prior pot (${formatMoney(rev.stats.potBeforeOriginalBet)}) | `
+        : '';
       if (rev.toCall > 0 && rev.stats?.potOdds) {
-        lines.push(`   - Math: Pot odds ${rev.stats.potOdds.ratioLabel} (need ${rev.stats.potOdds.requiredEquityPct}%)${rev.stats.outs > 0 ? ` | ${rev.stats.outs} outs (~${rev.stats.cleanOuts} clean, ${rev.stats.nextCardProbPct}% next card)` : ''}${eq ? ` | Est. range equity ~${eq.equityPct}%` : ''}`);
+        lines.push(`   - Math: ${betPctTxt}Pot odds ${rev.stats.potOdds.ratioLabel} (need ${rev.stats.potOdds.requiredEquityPct}%)${rev.stats.outs > 0 ? ` | ${rev.stats.outs} outs (${rev.stats.cleanOuts} clean, ${rev.stats.nextCardProbPct}% next card)` : ''}${eq ? ` | Approx. range equity ~${eq.equityPct}% (${eq.iterations || 380} Monte Carlo sims vs public ranges)` : ''}`);
       } else if (eq) {
-        lines.push(`   - Est. range equity vs public ranges: ~${eq.equityPct}%`);
+        lines.push(`   - Approx. range equity vs public ranges: ~${eq.equityPct}% (${eq.iterations || 380} Monte Carlo sims, approximate)`);
       }
       lines.push(`   - Coach reasoning: ${rev.explanation}`);
     });

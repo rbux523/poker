@@ -679,3 +679,621 @@ test('Session finish stats track biggest pot won/lost, best hand, streaks, showd
   assert.ok(aiReport.includes('Royal Flush'));
   assert.ok(aiReport.includes('$3.60'));
 });
+
+/* ============================================================================
+ * REGRESSION TESTS FOR COACHING ENGINE & GAME LOGIC FEEDBACK (SECTIONS 1–22)
+ * ========================================================================== */
+
+test('Section 17: Dynamic 6-handed player counting excludes Hero (UTG has 5 behind, never 6)', () => {
+  // Position order around button: SB=btn+1, BB=btn+2, UTG=btn+3, HJ=btn+4, CO=btn+5, BTN=btn
+  const expectedBehindByButton = [
+    { buttonSeat: 3, heroPos: 'UTG', expectedBehind: 5 },
+    { buttonSeat: 2, heroPos: 'HJ', expectedBehind: 4 },
+    { buttonSeat: 1, heroPos: 'CO', expectedBehind: 3 },
+    { buttonSeat: 0, heroPos: 'BTN', expectedBehind: 2 },
+    { buttonSeat: 5, heroPos: 'SB', expectedBehind: 1 },
+    { buttonSeat: 4, heroPos: 'BB', expectedBehind: 0 }
+  ];
+
+  for (const tc of expectedBehindByButton) {
+    const table = createTableState({
+      players: make6Players(),
+      smallBlind: 5,
+      bigBlind: 10,
+      startingStack: 1000,
+      buttonSeat: tc.buttonSeat
+    });
+    let st = startNewHand(table, { rng: createSeededRng(700 + tc.buttonSeat) });
+    assert.equal(st.players[0].position, tc.heroPos);
+
+    // Let seats before Hero call/limp until it's Hero's turn
+    let guard = 0;
+    while (!st.handComplete && st.actorSeat !== 0 && guard < 12) {
+      guard++;
+      st = applyAction(st, { type: 'call' });
+    }
+    assert.equal(st.actorSeat, 0);
+    const legal = getLegalActions(st, 0);
+    st = applyAction(st, { type: legal.canCheck ? 'check' : 'call' });
+
+    const snap = st.decisionSnapshots[0];
+    assert.equal(snap.heroPosition, tc.heroPos);
+    assert.equal(snap.playersLeftToAct.length, tc.expectedBehind, `${tc.heroPos} should have ${tc.expectedBehind} players behind`);
+    assert.equal(snap.playersYetToActCount, tc.expectedBehind);
+    assert.ok(!snap.playersLeftToAct.some((p) => p.seat === 0), 'Hero must never appear in playersLeftToAct');
+  }
+});
+
+test('Section 15: Bet-size percentages use pot immediately before original bet, not pot after callers', () => {
+  // Build a real postflop engine state where Hero faces a bet + callers
+  const players = make6Players([1000, 1000, 1000, 1000, 1000, 1000]);
+  const table = createTableState({ players, smallBlind: 5, bigBlind: 10, startingStack: 1000, buttonSeat: 0 });
+  let st = startNewHand(table, { rng: createSeededRng(515) });
+
+  // Preflop: everyone calls/checks to see a 3-way+ flop with a known pot
+  // Seat order preflop when BTN=0: UTG=3, HJ=4, CO=5, BTN=0, SB=1, BB=2
+  // Let's fold UTG(3), HJ(4), CO(5); BTN(0) raises to 35, SB(1) calls 35, BB(2) calls 35 -> pot = 105 ($1.05)!
+  st = applyAction(st, { type: 'fold' }); // UTG
+  st = applyAction(st, { type: 'fold' }); // HJ
+  st = applyAction(st, { type: 'fold' }); // CO
+  st = applyAction(st, { type: 'raise', amount: 35 }); // BTN (Hero)
+  st = applyAction(st, { type: 'call' }); // SB
+  st = applyAction(st, { type: 'call' }); // BB
+  assert.equal(st.street, 'flop');
+  assert.equal(st.pot, 105);
+
+  // Example 1: Pot before bet is $1.05 (105). SB bets $0.70 (70) -> 66.7% pot. BB calls $0.70 -> pot is now $2.45 (245).
+  st = applyAction(st, { type: 'bet', amount: 70 });
+  st = applyAction(st, { type: 'call' });
+  assert.equal(st.actorSeat, 0);
+  st = applyAction(st, { type: 'call' });
+
+  const flopSnap = st.decisionSnapshots.find((s) => s.street === 'flop');
+  assert.equal(flopSnap.potBeforeOriginalBet, 105);
+  assert.equal(flopSnap.originalBetSize, 70);
+  assert.equal(flopSnap.originalBetPctOfPot, 66.7);
+  assert.equal(flopSnap.pot, 245);
+  assert.equal(flopSnap.toCall, 70);
+  const rev1 = evaluateDecision(flopSnap);
+  assert.equal(rev1.stats.originalBetPct, 66.7);
+  assert.equal(rev1.stats.potOdds.requiredEquityPct, 22.2); // 70 / (245 + 70)
+
+  // Example 2 (direct snapshot check): $0.35 into $0.50 pot + 2 callers -> 70.0% pot (NOT 29%!)
+  const opps = TABLE_PRESETS.casual_home.opponents();
+  const snapEx2 = {
+    decisionIndex: 0,
+    street: 'flop',
+    heroPosition: 'BTN',
+    heroCards: parseCards('Kc Jd'),
+    board: parseCards('As 8c 3d'),
+    pot: 155, // 50 + 35 + 35 + 35
+    toCall: 35,
+    currentBet: 35,
+    heroStack: 900,
+    bigBlind: 10,
+    effectiveStack: 900,
+    spr: 5.8,
+    potBeforeOriginalBet: 50,
+    originalBetSize: 35,
+    originalBetPctOfPot: 70.0,
+    potBeforeLastAgg: 50,
+    lastAggAmount: 35,
+    lastAggPctOfPot: 70.0,
+    streetAggressorCount: 1,
+    streetCallersAfterLastAgg: 2,
+    activeOpponentCount: 3,
+    playersInHandCount: 4,
+    isInPosition: true,
+    isOutOfPosition: false,
+    opponentsInHand: opps.slice(0, 3),
+    streetActions: [
+      { street: 'flop', seat: 1, name: 'Marcus', type: 'bet', amount: 35, toAmount: 35, potBefore: 50 },
+      { street: 'flop', seat: 2, name: 'Devon', type: 'call', amount: 35, toAmount: 35, potBefore: 85 },
+      { street: 'flop', seat: 3, name: 'Tessa', type: 'call', amount: 35, toAmount: 35, potBefore: 120 }
+    ],
+    lastAggressor: { street: 'flop', seat: 1, name: 'Marcus', type: 'bet', amount: 35, toAmount: 35, potBefore: 50 },
+    chosenAction: { type: 'fold', amount: 0, toAmount: 0 }
+  };
+  const rev2 = evaluateDecision(snapEx2);
+  assert.equal(rev2.stats.originalBetPct, 70);
+  assert.ok(!rev2.explanation.includes('29%'));
+});
+
+test('Section 18: Uncalled bets and uncalled raise portions are returned and excluded from contested pot', () => {
+  // Hand #6 Turn scenario: Player A (seat 1) is all-in for $0.80, contested pot is $2.45
+  // (e.g., SB=80 all-in, BB=80, BTN=85 total -> let's construct exact engine run to turn!).
+  // Seat 1 (SB) starts with 80c, Seat 2 (BB) 1000c, Seat 0 (BTN) 1000c; seats 3,4,5 fold.
+  const players = make6Players([1000, 80, 1000, 1000, 1000, 1000]);
+  const table = createTableState({ players, smallBlind: 5, bigBlind: 10, startingStack: 1000, buttonSeat: 0 });
+  let st = startNewHand(table, { rng: createSeededRng(618) });
+  const initialTotalChips = st.players.reduce((s, p) => s + p.stack + p.totalBet, 0);
+
+  // UTG(3) limps 10 (wait: fold 4,5; UTG folds? Let's fold UTG, HJ, CO; SB=5, BB=10)
+  // Actually let's have UTG(3) limp 10? No, if BTN raises to 80, SB calls all-in 80, BB calls 80, UTG(3) had limped 5? Better:
+  // UTG(3) folds, HJ(4) folds, CO(5) folds -> BTN(0) raises to 80, SB(1) calls all-in (80), BB(2) calls 80 -> contested pot = 240 ($2.40).
+  st = applyAction(st, { type: 'fold' }); // UTG
+  st = applyAction(st, { type: 'fold' }); // HJ
+  st = applyAction(st, { type: 'fold' }); // CO
+  st = applyAction(st, { type: 'raise', amount: 80 }); // BTN
+  st = applyAction(st, { type: 'call' }); // SB all-in (80)
+  st = applyAction(st, { type: 'call' }); // BB calls 80
+  assert.equal(st.street, 'flop');
+  assert.equal(st.pot, 240);
+  assert.equal(st.players[1].allIn, true);
+
+  // Flop: BB checks, BTN checks -> Turn
+  st = applyAction(st, { type: 'check' }); // BB
+  st = applyAction(st, { type: 'check' }); // BTN
+  assert.equal(st.street, 'turn');
+
+  // Turn: BB bets $1.60 (160), BTN folds -> SB is still all-in!
+  // Uncalled $1.60 MUST be returned to BB and excluded from final contested pot ($2.40, NOT $4.00!).
+  st = applyAction(st, { type: 'bet', amount: 160 }); // BB
+  st = applyAction(st, { type: 'fold' }); // BTN folds
+  assert.equal(st.handComplete, true);
+  assert.equal(st.pot, 240, 'Final contested pot must exclude the $1.60 uncalled turn bet');
+  assert.equal(st.showdown.contestedPot, 240);
+  const uncalledAct = st.actions.find((a) => a.type === 'uncalled_return');
+  assert.ok(uncalledAct, 'Uncalled return action must be logged');
+  assert.equal(uncalledAct.returnedAmount, 160);
+  assert.equal(uncalledAct.seat, 2);
+
+  // Strict chip conservation
+  assert.equal(st.players.reduce((s, p) => s + p.stack, 0), initialTotalChips);
+
+  // Pot visual chips must also match the contested pot ($2.40), not $4.00
+  const potChips = collectPlayedChips(st.actions, st.smallBlind, st.pot);
+  assert.equal(potChips.reduce((s, c) => s + c.count * c.value, 0), 240);
+
+  // Also test uncalled portion of a raise when opponent folds preflop
+  let st2 = startNewHand(createTableState({ players: make6Players(), smallBlind: 5, bigBlind: 10, startingStack: 1000, buttonSeat: 0 }), { rng: createSeededRng(619) });
+  const total2 = st2.players.reduce((s, p) => s + p.stack + p.totalBet, 0);
+  st2 = applyAction(st2, { type: 'fold' }); // UTG
+  st2 = applyAction(st2, { type: 'fold' }); // HJ
+  st2 = applyAction(st2, { type: 'fold' }); // CO
+  st2 = applyAction(st2, { type: 'raise', amount: 30 }); // BTN raises to 30
+  st2 = applyAction(st2, { type: 'fold' }); // SB folds (5 dead)
+  st2 = applyAction(st2, { type: 'fold' }); // BB folds (10 dead)
+  assert.equal(st2.handComplete, true);
+  // Contested pot is SB(5) + BB(10) + BTN matched(10) = 25; uncalled 20 returned to BTN!
+  assert.equal(st2.pot, 25);
+  assert.ok(st2.actions.some((a) => a.type === 'uncalled_return' && a.returnedAmount === 20));
+  assert.equal(st2.players.reduce((s, p) => s + p.stack, 0), total2);
+});
+
+test('Section 12: Postflop pair classification accurately distinguishes Top, Second, Third, and Bottom Pair', () => {
+  const board = parseCards('4s 6d Qs 7h');
+  const thirdPair = classifyMadeHand(parseCards('As 6s'), board);
+  assert.equal(thirdPair.subType, 'third_pair');
+  assert.equal(thirdPair.detailedCategory, 'Third Pair');
+
+  const bottomPair = classifyMadeHand(parseCards('As 4h'), board);
+  assert.equal(bottomPair.subType, 'bottom_pair');
+  assert.equal(bottomPair.detailedCategory, 'Bottom Pair');
+
+  const secondPair = classifyMadeHand(parseCards('As 7c'), board);
+  assert.equal(secondPair.subType, 'second_pair');
+  assert.equal(secondPair.detailedCategory, 'Second Pair');
+
+  const topPair = classifyMadeHand(parseCards('As Qh'), board);
+  assert.equal(topPair.subType, 'top_pair_strong');
+  assert.equal(topPair.detailedCategory, 'Top Pair, Strong Kicker');
+});
+
+test('Section 3 (Hand #1): Small pocket pair set mining accepts BOTH calling and folding deep, prefers folding shallow', () => {
+  const opps = TABLE_PRESETS.casual_home.opponents();
+  const baseSnap = {
+    decisionIndex: 0,
+    street: 'preflop',
+    heroPosition: 'BTN',
+    heroCards: parseCards('4s 4c'),
+    board: [],
+    pot: 65, // SB 5 + BB 10 + 25 raise + 25 call
+    toCall: 25,
+    currentBet: 25,
+    heroStack: 1000,
+    bigBlind: 10,
+    smallBlind: 5,
+    effectiveStack: 1000, // 40x the $0.25 call!
+    limpersBefore: 0,
+    raisesBefore: 1,
+    opponentsInHand: opps,
+    playersLeftToAct: opps.slice(0, 2), // 2 passive blinds behind
+    playersYetToActCount: 2,
+    preflopAggressor: { seat: 1, name: 'Marcus', type: 'raise', amount: 25, toAmount: 25 },
+    streetActions: [
+      { street: 'preflop', seat: 1, name: 'Marcus', type: 'raise', amount: 25, toAmount: 25 },
+      { street: 'preflop', seat: 2, name: 'Devon', type: 'call', amount: 25, toAmount: 25 }
+    ],
+    legalActions: { canFold: true, canCall: true, canRaise: true }
+  };
+
+  const callRev = evaluateDecision({ ...baseSnap, chosenAction: { type: 'call', amount: 25, toAmount: 25 } });
+  const foldRev = evaluateDecision({ ...baseSnap, chosenAction: { type: 'fold', amount: 0, toAmount: 0 } });
+
+  assert.equal(callRev.assessment, 'good');
+  assert.ok(['good', 'reasonable'].includes(foldRev.assessment), `Folding 44 should be accepted, got ${foldRev.assessment}`);
+  assert.ok(foldRev.explanation.includes('11.8%'));
+  assert.ok(foldRev.explanation.includes('15–20'));
+
+  // Shallow stack (only 6x the call): folding must be preferred
+  const shallowFold = evaluateDecision({
+    ...baseSnap,
+    effectiveStack: 150,
+    heroStack: 150,
+    chosenAction: { type: 'fold', amount: 0, toAmount: 0 }
+  });
+  assert.equal(shallowFold.assessment, 'good');
+  assert.equal(shallowFold.recommendedLabel, 'Fold');
+});
+
+test('Sections 4 & 6 (Hands #4 & #10): Early-position 98o and A9o UTG are disciplined folds with clear explanations', () => {
+  const opps = TABLE_PRESETS.casual_home.opponents();
+  const utgBase = {
+    decisionIndex: 0,
+    street: 'preflop',
+    heroPosition: 'UTG',
+    board: [],
+    pot: 15,
+    toCall: 10,
+    currentBet: 10,
+    heroStack: 1000,
+    bigBlind: 10,
+    smallBlind: 5,
+    effectiveStack: 1000,
+    limpersBefore: 0,
+    raisesBefore: 0,
+    opponentsInHand: opps,
+    playersLeftToAct: opps, // 5 players behind
+    playersYetToActCount: 5,
+    streetActions: [],
+    legalActions: { canFold: true, canCall: true, canRaise: true }
+  };
+
+  // Hand #4: 98o UTG raise -> mistake, explains suited vs offsuit connectors, never says "6 players behind"
+  const rev98o = evaluateDecision({
+    ...utgBase,
+    heroCards: parseCards('9h 8d'),
+    chosenAction: { type: 'raise', amount: 30, toAmount: 30 }
+  });
+  assert.equal(rev98o.recommendedLabel, 'Fold');
+  assert.ok(['likely_mistake', 'significant_mistake'].includes(rev98o.assessment));
+  assert.ok(/suited/i.test(rev98o.explanation));
+  assert.ok(!rev98o.explanation.includes('6 players behind'));
+  assert.equal(rev98o.stats.potOdds, null, 'Unopened pot must not show misleading BB call pot odds');
+
+  // Hand #10: A9o UTG open-limp -> fold preferred, explains kicker domination
+  const revA9o = evaluateDecision({
+    ...utgBase,
+    heroCards: parseCards('As 9d'),
+    chosenAction: { type: 'limp', amount: 10, toAmount: 10 }
+  });
+  assert.equal(revA9o.recommendedLabel, 'Fold');
+  assert.ok(['likely_mistake', 'significant_mistake'].includes(revA9o.assessment));
+  assert.ok(/dominat/i.test(revA9o.explanation));
+});
+
+test('Section 5 (Hand #6): Small Blind completion with KJo vs 3 limpers is preferred over folding', () => {
+  const opps = TABLE_PRESETS.casual_home.opponents();
+  const sbSnap = {
+    decisionIndex: 0,
+    street: 'preflop',
+    heroPosition: 'SB',
+    heroCards: parseCards('Kh Jd'),
+    board: [],
+    pot: 45, // 3 limpers (30) + SB (5) + BB (10)
+    toCall: 5,
+    currentBet: 10,
+    heroCurrentBet: 5,
+    heroStack: 995,
+    bigBlind: 10,
+    smallBlind: 5,
+    effectiveStack: 1000,
+    limpersBefore: 3,
+    raisesBefore: 0,
+    opponentsInHand: opps.slice(0, 4),
+    playersLeftToAct: opps.slice(0, 1), // only BB behind
+    playersYetToActCount: 1,
+    streetActions: [
+      { street: 'preflop', seat: 1, name: 'Marcus', type: 'limp', amount: 10, toAmount: 10 },
+      { street: 'preflop', seat: 2, name: 'Devon', type: 'limp', amount: 10, toAmount: 10 },
+      { street: 'preflop', seat: 3, name: 'Tessa', type: 'limp', amount: 10, toAmount: 10 }
+    ],
+    legalActions: { canFold: true, canCall: true, canRaise: true }
+  };
+
+  const completeRev = evaluateDecision({ ...sbSnap, chosenAction: { type: 'limp', amount: 5, toAmount: 10 } });
+  const raiseSmallRev = evaluateDecision({ ...sbSnap, chosenAction: { type: 'raise', amount: 20, toAmount: 25 } });
+  const foldRev = evaluateDecision({ ...sbSnap, chosenAction: { type: 'fold', amount: 0, toAmount: 0 } });
+
+  assert.equal(completeRev.assessment, 'good');
+  assert.equal(completeRev.stats.potOdds.ratioLabel, '9.0 : 1');
+  assert.equal(completeRev.stats.potOdds.requiredEquityPct, 10);
+  assert.equal(raiseSmallRev.assessment, 'marginal');
+  assert.ok(/sizing|limper/i.test(raiseSmallRev.explanation));
+  assert.ok(['reasonable', 'marginal'].includes(foldRev.assessment), `Folding KJo SB should not be a severe error, got ${foldRev.assessment}`);
+});
+
+test('Section 7 (Hand #15): ATo in HJ vs wide 76% VPIP UTG limper accepts both Fold and Raise', () => {
+  const opps = TABLE_PRESETS.casual_home.opponents();
+  const wideLimper = {
+    seat: 1,
+    name: 'Marcus',
+    position: 'UTG',
+    stack: 990,
+    archetype: 'Loose-Passive Friend',
+    profile: { ...opps[0].profile, vpip: 0.76, limpFreq: 0.70 }
+  };
+  const hjSnap = {
+    decisionIndex: 0,
+    street: 'preflop',
+    heroPosition: 'HJ',
+    heroCards: parseCards('Ah Td'),
+    board: [],
+    pot: 25,
+    toCall: 10,
+    currentBet: 10,
+    heroStack: 1000,
+    bigBlind: 10,
+    smallBlind: 5,
+    effectiveStack: 1000,
+    limpersBefore: 1,
+    raisesBefore: 0,
+    opponentsInHand: [wideLimper, ...opps.slice(1, 5)],
+    playersLeftToAct: opps.slice(1, 5), // 4 players behind
+    playersYetToActCount: 4,
+    streetActions: [{ street: 'preflop', seat: 1, name: 'Marcus', position: 'UTG', type: 'limp', amount: 10, toAmount: 10 }],
+    legalActions: { canFold: true, canCall: true, canRaise: true }
+  };
+
+  const foldRev = evaluateDecision({ ...hjSnap, chosenAction: { type: 'fold', amount: 0, toAmount: 0 } });
+  const raiseRev = evaluateDecision({ ...hjSnap, chosenAction: { type: 'raise', amount: 40, toAmount: 40 } });
+  const limpRev = evaluateDecision({ ...hjSnap, chosenAction: { type: 'limp', amount: 10, toAmount: 10 } });
+
+  assert.ok(['good', 'reasonable'].includes(foldRev.assessment), `Folding ATo HJ should be accepted, got ${foldRev.assessment}`);
+  assert.ok(['good', 'reasonable'].includes(raiseRev.assessment), `Raising ATo HJ vs 76% VPIP limper should be accepted, got ${raiseRev.assessment}`);
+  assert.ok(['marginal', 'mistake'].includes(limpRev.assessment), `Limping ATo HJ should be less desirable, got ${limpRev.assessment}`);
+});
+
+test('Sections 8 & 9 (Hand #35 Preflop): A6s in BB vs 3 limpers prefers Check, does not label Raise as likely mistake', () => {
+  const opps = TABLE_PRESETS.casual_home.opponents();
+  const bbSnap = {
+    decisionIndex: 0,
+    street: 'preflop',
+    heroPosition: 'BB',
+    heroCards: parseCards('As 6s'),
+    board: [],
+    pot: 45,
+    toCall: 0,
+    currentBet: 10,
+    heroCurrentBet: 10,
+    heroStack: 990,
+    bigBlind: 10,
+    smallBlind: 5,
+    effectiveStack: 1000,
+    limpersBefore: 3,
+    raisesBefore: 0,
+    opponentsInHand: opps.slice(0, 3),
+    playersLeftToAct: [],
+    playersYetToActCount: 0,
+    streetActions: [
+      { street: 'preflop', seat: 1, name: 'Marcus', type: 'limp', amount: 10, toAmount: 10 },
+      { street: 'preflop', seat: 2, name: 'Devon', type: 'limp', amount: 10, toAmount: 10 },
+      { street: 'preflop', seat: 3, name: 'Tessa', type: 'limp', amount: 10, toAmount: 10 }
+    ],
+    legalActions: { canFold: false, canCheck: true, canCall: false, canRaise: true }
+  };
+
+  const checkRev = evaluateDecision({ ...bbSnap, chosenAction: { type: 'check', amount: 0, toAmount: 10 } });
+  const raiseRev = evaluateDecision({ ...bbSnap, chosenAction: { type: 'raise', amount: 20, toAmount: 30 } });
+
+  assert.equal(checkRev.assessment, 'good');
+  assert.ok(['reasonable', 'marginal'].includes(raiseRev.assessment), `Raising A6s in BB should not be a likely mistake, got ${raiseRev.assessment}`);
+  assert.ok(/sizing|small|3\.0 BB/i.test(raiseRev.explanation), 'Should give raise-sizing feedback for raising only 3 BB over 3 limpers');
+  assert.ok(!/out of position against every/i.test(checkRev.explanation));
+});
+
+test('Section 10 (Hand #4 Flop): Monotone 1-card flush draw + gutshot counts 12 unique outs, integer cleanOuts, call is marginal', () => {
+  const opps = TABLE_PRESETS.casual_home.opponents();
+  const draws = analyzeDraws(parseCards('9h 8d'), parseCards('Jd 6d Qd'));
+  assert.equal(draws.totalOuts, 12);
+  assert.equal(Number.isInteger(draws.cleanOuts), true, 'Clean outs must not use arbitrary fractional discounts');
+  assert.equal(draws.isOneCardFlushDraw, true);
+  assert.equal(draws.flushDrawQuality, 'weak_one_card');
+  assert.ok(draws.drawCautions.length > 0);
+
+  const flopSnap = {
+    decisionIndex: 0,
+    street: 'flop',
+    heroPosition: 'UTG',
+    heroCards: parseCards('9h 8d'),
+    board: parseCards('Jd 6d Qd'),
+    pot: 360, // e.g. 180 prior + 60 bet + 60 call + 60 call
+    toCall: 60,
+    currentBet: 60,
+    heroStack: 970,
+    bigBlind: 10,
+    effectiveStack: 970,
+    spr: 2.7,
+    potBeforeOriginalBet: 180,
+    originalBetSize: 60,
+    originalBetPctOfPot: 33.3,
+    potBeforeLastAgg: 180,
+    lastAggAmount: 60,
+    lastAggPctOfPot: 33.3,
+    streetAggressorCount: 1,
+    streetCallersAfterLastAgg: 2,
+    activeOpponentCount: 3,
+    playersInHandCount: 4,
+    isInPosition: false,
+    isOutOfPosition: true,
+    opponentsInHand: opps.slice(0, 3),
+    streetActions: [
+      { street: 'flop', seat: 1, name: 'Marcus', type: 'bet', amount: 60, toAmount: 60, potBefore: 180 },
+      { street: 'flop', seat: 2, name: 'Devon', type: 'call', amount: 60, toAmount: 60, potBefore: 240 },
+      { street: 'flop', seat: 3, name: 'Tessa', type: 'call', amount: 60, toAmount: 60, potBefore: 300 }
+    ],
+    lastAggressor: { street: 'flop', seat: 1, name: 'Marcus', type: 'bet', amount: 60, toAmount: 60, potBefore: 180 },
+    chosenAction: { type: 'call', amount: 60, toAmount: 60 }
+  };
+
+  const callRev = evaluateDecision(flopSnap);
+  const foldRev = evaluateDecision({ ...flopSnap, chosenAction: { type: 'fold', amount: 0, toAmount: 0 } });
+  assert.notEqual(callRev.assessment, 'good', 'Calling with weak 1-card 8-high flush draw + gutshot multiway must NOT be graded Good');
+  assert.ok(['marginal', 'mistake'].includes(callRev.assessment));
+  assert.ok(['good', 'reasonable'].includes(foldRev.assessment), 'Folding must be strongly defensible here');
+  assert.equal(callRev.stats.outs, 12);
+  assert.equal(Number.isInteger(callRev.stats.cleanOuts), true);
+});
+
+test('Section 11 (Hand #35 Flop): Pair + Nut Flush Draw recognizes showdown value + equity and accepts both Check and Bet', () => {
+  const opps = TABLE_PRESETS.casual_home.opponents();
+  const snap = {
+    decisionIndex: 0,
+    street: 'flop',
+    heroPosition: 'BB',
+    heroCards: parseCards('As 6s'),
+    board: parseCards('4s 6d Qs'),
+    pot: 120,
+    toCall: 0,
+    currentBet: 0,
+    heroStack: 970,
+    bigBlind: 10,
+    effectiveStack: 970,
+    spr: 8.1,
+    activeOpponentCount: 3,
+    playersInHandCount: 4,
+    isInPosition: false,
+    isOutOfPosition: true,
+    opponentsInHand: opps.slice(0, 3),
+    streetActions: [],
+    lastAggressor: null
+  };
+
+  const checkRev = evaluateDecision({ ...snap, chosenAction: { type: 'check', amount: 0, toAmount: 0 } });
+  const betRev = evaluateDecision({ ...snap, chosenAction: { type: 'bet', amount: 60, toAmount: 60 } });
+
+  assert.equal(checkRev.madeHand, 'Second Pair');
+  assert.equal(checkRev.assessment, 'good');
+  assert.ok(['good', 'reasonable'].includes(betRev.assessment), `Betting pair + nut flush draw should be accepted, got ${betRev.assessment}`);
+  assert.ok(/not a pure bluff/i.test(betRev.explanation) || /value, equity/i.test(betRev.explanation));
+  assert.ok(/nut flush draw/i.test(checkRev.explanation));
+});
+
+test('Section 13: Completed flush on unpaired 4-flush board never claims it loses to "two pair or better"', () => {
+  const opps = TABLE_PRESETS.casual_home.opponents();
+  const snap = {
+    decisionIndex: 0,
+    street: 'turn',
+    heroPosition: 'CO',
+    heroCards: parseCards('6d 5c'),
+    board: parseCards('Jd 8d 3d 2d'),
+    pot: 220,
+    toCall: 100,
+    currentBet: 100,
+    heroStack: 800,
+    bigBlind: 10,
+    effectiveStack: 800,
+    spr: 3.6,
+    potBeforeOriginalBet: 120,
+    originalBetSize: 100,
+    originalBetPctOfPot: 83.3,
+    potBeforeLastAgg: 120,
+    lastAggAmount: 100,
+    lastAggPctOfPot: 83.3,
+    streetAggressorCount: 1,
+    streetCallersAfterLastAgg: 0,
+    activeOpponentCount: 2,
+    playersInHandCount: 3,
+    isInPosition: true,
+    isOutOfPosition: false,
+    opponentsInHand: opps.slice(0, 2),
+    streetActions: [{ street: 'turn', seat: 1, name: 'Marcus', type: 'bet', amount: 100, toAmount: 100, potBefore: 120 }],
+    lastAggressor: { street: 'turn', seat: 1, name: 'Marcus', type: 'bet', amount: 100, toAmount: 100, potBefore: 120 },
+    chosenAction: { type: 'fold', amount: 0, toAmount: 0 }
+  };
+
+  const rev = evaluateDecision(snap);
+  assert.ok(!/two pair or better/i.test(rev.explanation), 'A flush beats two pair, trips, and straights!');
+  assert.ok(/higher flush/i.test(rev.explanation), 'Should explain genuine stronger hands (higher flushes)');
+});
+
+test('Section 14: River coaching never mentions remaining draws or future-card protection', () => {
+  const opps = TABLE_PRESETS.casual_home.opponents();
+  const riverCases = [
+    // Value bet spot on a coordinated river
+    {
+      heroCards: parseCards('Ad Kh'),
+      board: parseCards('As Jh 8h 4c 2h'),
+      toCall: 0,
+      chosenAction: { type: 'bet', amount: 50, toAmount: 50 }
+    },
+    // Facing a big river bet with top pair
+    {
+      heroCards: parseCards('Ad 9c'),
+      board: parseCards('As Qh Js 5c 2d'),
+      toCall: 100,
+      potBeforeOriginalBet: 100,
+      originalBetSize: 100,
+      originalBetPctOfPot: 100,
+      chosenAction: { type: 'fold', amount: 0, toAmount: 0 }
+    },
+    // Missed hand checked to Hero on the river
+    {
+      heroCards: parseCards('9h 8h'),
+      board: parseCards('Kh 7h 2c Qd 3s'),
+      toCall: 0,
+      chosenAction: { type: 'check', amount: 0, toAmount: 0 }
+    }
+  ];
+
+  for (const c of riverCases) {
+    const rev = evaluateDecision({
+      decisionIndex: 0,
+      street: 'river',
+      heroPosition: 'BTN',
+      heroCards: c.heroCards,
+      board: c.board,
+      pot: 100 + c.toCall,
+      toCall: c.toCall,
+      currentBet: c.toCall,
+      heroStack: 850,
+      bigBlind: 10,
+      effectiveStack: 850,
+      spr: 4.5,
+      potBeforeOriginalBet: c.potBeforeOriginalBet ?? null,
+      originalBetSize: c.originalBetSize ?? 0,
+      originalBetPctOfPot: c.originalBetPctOfPot ?? 0,
+      activeOpponentCount: 2,
+      playersInHandCount: 3,
+      isInPosition: true,
+      isOutOfPosition: false,
+      opponentsInHand: opps.slice(0, 2),
+      streetActions: c.toCall > 0 ? [{ street: 'river', seat: 1, name: 'Marcus', type: 'bet', amount: c.toCall, toAmount: c.toCall, potBefore: 100 }] : [],
+      lastAggressor: c.toCall > 0 ? { street: 'river', seat: 1, name: 'Marcus', type: 'bet', amount: c.toCall, toAmount: c.toCall, potBefore: 100 } : null,
+      chosenAction: c.chosenAction
+    });
+    assert.ok(!/charge draws|free card|outs to improve|cards to come|protect against draws/i.test(rev.explanation), `River explanation referenced future draws/cards: ${rev.explanation}`);
+  }
+});
+
+test('Section 16: Monte Carlo range equity exposes transparent methodology and public-range metadata', () => {
+  const opps = TABLE_PRESETS.casual_home.opponents().slice(0, 2).map((o, i) => ({
+    ...o,
+    seat: i + 1,
+    preflopAction: 'limp'
+  }));
+  const res = estimateRangeEquity({
+    heroCards: parseCards('As Kd'),
+    board: parseCards('Ah 7c 2d'),
+    opponents: opps,
+    iterations: 200,
+    seed: 123
+  });
+  assert.equal(res.iterations, 200);
+  assert.equal(res.opponentCount, 2);
+  assert.equal(res.rangeSummaries.length, 2);
+  assert.ok(res.methodology.includes('200'));
+  assert.ok(/public/i.test(res.methodology));
+  assert.ok(/never using hidden opponent cards/i.test(res.methodology));
+});

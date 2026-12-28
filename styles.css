@@ -1457,7 +1457,8 @@ html, body {
   z-index: 3;
 }
 .matrix-cell.act-raise { background: #1e7c52; }
-.matrix-cell.act-call { background: #26608a; }
+.matrix-cell.act-call,
+.matrix-cell.act-check { background: #26608a; }
 .matrix-cell.act-fold { background: #1d252e; color: #758494; }
 
 .legend-row {

@@ -162,14 +162,17 @@ export function estimateRangeEquity({
   const dead = new Set([...heroCards, ...board].map((c) => c.code));
   const remaining = FULL_DECK.filter((c) => !dead.has(c.code));
 
-  // Build range pools per opponent from public info
+  // Build range pools per opponent from public info ONLY (never hidden hole cards)
   const pools = [];
+  const rangeSummaries = [];
   for (let i = 0; i < oppCount; i++) {
     const opp = opponents[i] || {};
     const actionType = opp.preflopAction || opp.lastAction?.type || 'call';
     const pct = estimateOpponentRangePercent(opp, actionType);
     const capped = actionType === 'limp';
     pools.push(buildRangePool(remaining, pct, capped));
+    const oppName = opp.name || `Opponent ${i + 1}`;
+    rangeSummaries.push(`${oppName} (${actionType}: ~${Math.round(pct * 100)}%${capped ? ' capped' : ''})`);
   }
 
   let wins = 0;
@@ -236,14 +239,18 @@ export function estimateRangeEquity({
 
   const total = Math.max(1, iterations);
   const equity = (wins + ties * 0.5) / total;
+  const methodology = `Approximate Monte Carlo estimate (${total} random board/hand samples, excluding your hole cards and visible board, never using hidden opponent cards) vs ${oppCount} opponent range${oppCount > 1 ? 's' : ''} estimated from public VPIP/PFR & actions: ${rangeSummaries.join('; ')}. Does not model future betting or equity realization.`;
   return {
     equity,
     equityPct: Number((equity * 100).toFixed(1)),
     winRate: wins / total,
     tieRate: ties / total,
     iterations: total,
+    opponentCount: oppCount,
+    rangeSummaries,
+    methodology,
     mode: 'range',
-    label: `Estimated equity vs ${oppCount} opponent range${oppCount > 1 ? 's' : ''}`
+    label: `Approx. equity vs ${oppCount} public opponent range${oppCount > 1 ? 's' : ''} (${total} samples)`
   };
 }
 

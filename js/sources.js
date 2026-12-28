@@ -95,6 +95,34 @@ export const STRATEGY_SOURCES = {
     url: 'https://www.pokerstars.com/poker/learn/lesson/calculating-outs/',
     summary: 'Counting clean outs, discounting dirty outs, and using the Rule of 4 and 2 cautiously.'
   },
+  set_mining_pokernews: {
+    id: 'set_mining_pokernews',
+    category: 'Preflop Strategy',
+    title: 'PokerNews — Set Mining 101: Do You Have the Right Odds?',
+    url: 'https://www.pokernews.com/strategy/set-mining-101-do-you-have-the-right-odds-to-hit-your-set-35667.htm',
+    summary: 'The ~11.8% flop-set frequency, 15–20x stack-to-call heuristic, implied odds, and reverse implied odds.'
+  },
+  limping_pokerstars: {
+    id: 'limping_pokerstars',
+    category: 'Preflop Strategy',
+    title: 'PokerStars Learn — What Is Limping in Poker?',
+    url: 'https://www.pokerstars.com/poker/learn/news/what-is-limping-in-poker/',
+    summary: 'Distinguishing open-limping, overlimping, and discounted Small Blind completion.'
+  },
+  blinds_limpers_gtowizard: {
+    id: 'blinds_limpers_gtowizard',
+    category: 'Preflop Strategy',
+    title: 'GTO Wizard — Attacking Limpers from the Blinds',
+    url: 'https://blog.gtowizard.com/attacking-limpers-from-the-blinds/',
+    summary: 'Small Blind completion vs. raising and Big Blind check/raise strategy against limpers.'
+  },
+  flush_draws_upswing: {
+    id: 'flush_draws_upswing',
+    category: 'Postflop & Exploitative',
+    title: 'Upswing Poker — Flush Draw Strategy (Podcast Ep. 6)',
+    url: 'https://upswingpoker.com/podcast/ep6-flush-draws/',
+    summary: 'Nut flush draws vs. weak/dominated flush draws, monotone board caution, and pair+flush draw play.'
+  },
   reddit_limp_sc: {
     id: 'reddit_limp_sc',
     category: 'Community Discussion (Supplemental)',

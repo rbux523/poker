@@ -430,8 +430,9 @@ function choosePostflopAction(view, me, holeCards, legal, prof, rng) {
 
   if (made.subType === 'top_pair_strong' || made.subType === 'overpair') strength = 76;
   if (made.subType === 'top_pair_weak') strength = 61;
-  if (made.subType === 'middle_pair') strength = 44;
-  if (made.subType === 'bottom_pair' || made.subType === 'underpair') strength = 34;
+  if (made.subType === 'second_pair' || made.subType === 'middle_pair') strength = 46;
+  if (made.subType === 'third_pair' || made.subType === 'third_pocket_pair') strength = 40;
+  if (made.subType === 'bottom_pair' || made.subType === 'fourth_pair' || made.subType === 'underpair') strength = 34;
   if (made.boardPlays) strength = 16;
 
   // Multiway caution for one-pair hands

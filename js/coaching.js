@@ -1,12 +1,14 @@
 /**
  * Heuristic Texas Hold'em Coaching Engine tailored for casual, loose-passive
- * 7-player home games.
+ * 6-handed home games.
  *
  * IMPORTANT DESIGN GUARANTEES:
  * - Strictly non-results-oriented: evaluates ONLY the decision snapshot captured
  *   at the moment Hero acted. Never inspects opponent hole cards or future streets.
- * - Explicitly heuristic: recommends principled actions and acceptable alternatives,
- *   never claiming solver optimality or inventing unsupported EV loss numbers.
+ * - Explicitly heuristic: recommends a preferred baseline, good alternatives, and
+ *   marginal options—never claiming solver optimality or inventing fake EV losses.
+ * - Street-specific and hand-ranking accurate: river explanations never discuss draws,
+ *   and stronger-hand warnings only cite combinations that genuinely beat Hero's hand.
  * - Source-linked: every recommendation references its supporting strategy articles.
  */
 
@@ -18,21 +20,21 @@ import { getSources } from './sources.js';
 export const ASSESSMENT_META = {
   good: {
     key: 'good',
-    label: 'Good decision',
-    shortLabel: 'Good',
+    label: 'Preferred decision',
+    shortLabel: 'Preferred',
     isAccurate: true,
     isMistake: false
   },
   reasonable: {
     key: 'reasonable',
-    label: 'Reasonable alternative',
-    shortLabel: 'Reasonable',
+    label: 'Good alternative',
+    shortLabel: 'Good Alt',
     isAccurate: true,
     isMistake: false
   },
   marginal: {
     key: 'marginal',
-    label: 'Marginal decision',
+    label: 'Reasonable but marginal',
     shortLabel: 'Marginal',
     isAccurate: false,
     isMistake: false
@@ -53,8 +55,8 @@ export const ASSESSMENT_META = {
   },
   uncertain: {
     key: 'uncertain',
-    label: 'Uncertain / close spot',
-    shortLabel: 'Close / Uncertain',
+    label: 'Insufficient info / close spot',
+    shortLabel: 'Close Spot',
     isAccurate: true,
     isMistake: false
   }
@@ -71,7 +73,6 @@ export function classifyPreflopHand(holeCards) {
   const gap = hi.rank - lo.rank;
   const notation = getHandNotation(holeCards);
 
-  // Explicit strategic tiers (7-handed adapted from 6-max, tightening UTG/LJ by ~1 seat)
   const isPremium =
     (pair && hi.rank >= 11) || // JJ+
     (hi.rank === 14 && lo.rank === 13) || // AKs, AKo
@@ -108,14 +109,35 @@ export function classifyPreflopHand(holeCards) {
   const isSmallPair = pair && hi.rank <= 6; // 22-66
   const isSuitedConnector = suited && gap === 1 && lo.rank >= 4 && hi.rank <= 10; // 54s..T9s
   const isLowSuitedConnector = suited && gap === 1 && lo.rank >= 4 && hi.rank <= 8; // 54s..87s
+  const isOffsuitConnector = !suited && !pair && gap === 1 && hi.rank <= 10 && lo.rank >= 4; // 54o..T9o (e.g. 98o, 87o)
   const isSuitedOneGapper = suited && gap === 2 && lo.rank >= 5 && hi.rank <= 10; // 75s..T8s
   const isSuitedAce = hi.rank === 14 && suited;
   const isSuitedKing = hi.rank === 13 && suited && lo.rank <= 9;
   const isOffsuitBroadway = !suited && hi.rank >= 11 && lo.rank >= 10 && !pair; // JTo, QTo, QJo, KTo, KJo, KQo, ATo+
+  const isMarginalBroadway =
+    notation === 'ATo' ||
+    notation === 'KJo' ||
+    notation === 'QJo' ||
+    notation === 'KTo' ||
+    notation === 'QTo' ||
+    notation === 'JTo';
   const isBorderlineOffsuitBroadway = notation === 'JTo' || notation === 'QTo' || notation === 'KTo' || notation === 'QJo';
   const isDominatedOffsuitAce = hi.rank === 14 && !suited && lo.rank <= 9; // A9o..A2o
   const isWeakOffsuitAce = hi.rank === 14 && !suited && lo.rank <= 8; // A8o..A2o (e.g. A6o)
   const isDominatedOffsuitKing = hi.rank === 13 && !suited && lo.rank <= 9;
+
+  // Playable hands worth completing in the Small Blind at steep pot odds (e.g., 7:1 to 9:1)
+  const isSbCompletable =
+    isMediumPlayable ||
+    isSmallPair ||
+    isSuitedConnector ||
+    isSuitedOneGapper ||
+    isSuitedKing ||
+    isMarginalBroadway ||
+    (suited && hi.rank >= 11 && lo.rank >= 7) || // Q7s+, J7s+
+    (suited && gap === 1 && lo.rank >= 3) || // 43s+
+    (suited && gap === 2 && lo.rank >= 4) || // 64s+
+    (hi.rank === 14 && !suited && lo.rank >= 9); // A9o+
 
   const isLateSteal =
     isMediumPlayable ||
@@ -155,14 +177,17 @@ export function classifyPreflopHand(holeCards) {
     isSmallPair,
     isSuitedConnector,
     isLowSuitedConnector,
+    isOffsuitConnector,
     isSuitedOneGapper,
     isSuitedAce,
     isSuitedKing,
     isOffsuitBroadway,
+    isMarginalBroadway,
     isBorderlineOffsuitBroadway,
     isDominatedOffsuitAce,
     isWeakOffsuitAce,
     isDominatedOffsuitKing,
+    isSbCompletable,
     isLateSteal
   };
 }
@@ -194,22 +219,35 @@ export function evaluateHandDecisions(snapshots, equityMap = {}) {
 
 function summarizeTableTendencies(snapshot) {
   const opps = snapshot.opponentsInHand || [];
-  const behind = snapshot.playersLeftToAct || [];
+  // Filter defensively in case an older snapshot included heroSeat
+  const behind = (snapshot.playersLeftToAct || []).filter((p) => p.seat !== snapshot.heroSeat);
   const avg = (arr, key, fallback) =>
     arr.length ? arr.reduce((s, o) => s + (o.profile?.[key] ?? fallback), 0) / arr.length : fallback;
 
-  const avgVpip = avg(opps, 'vpip', 0.44);
-  const avgCallRaise = avg(opps, 'callRaiseFreq', 0.60);
-  const avgPfr = avg(opps, 'pfr', 0.11);
-  const avgLimp = avg(opps, 'limpFreq', 0.30);
-  const avgPostflopAgg = avg(opps, 'postflopAggression', 0.30);
-  const avgWeakPairCall = avg(opps, 'weakPairCall', 0.58);
-  const avgBluff = avg(opps, 'bluffFreq', 0.10);
-  const behindPfr = avg(behind, 'pfr', 0.10);
+  const avgVpip = avg(opps, 'vpip', 0.55);
+  const avgCallRaise = avg(opps, 'callRaiseFreq', 0.65);
+  const avgPfr = avg(opps, 'pfr', 0.06);
+  const avgLimp = avg(opps, 'limpFreq', 0.45);
+  const avgPostflopAgg = avg(opps, 'postflopAggression', 0.25);
+  const avgWeakPairCall = avg(opps, 'weakPairCall', 0.68);
+  const avgBluff = avg(opps, 'bluffFreq', 0.08);
+  const behindPfr = avg(behind, 'pfr', 0.06);
 
-  const isLoosePassiveTable = avgVpip >= 0.38 && avgPfr <= 0.16;
+  // Identify limpers specifically (if street actions are present)
+  const limpSeats = new Set(
+    (snapshot.streetActions || []).filter((a) => a.type === 'limp').map((a) => a.seat)
+  );
+  const limperOpps = opps.filter((o) => limpSeats.has(o.seat));
+  const limperAvgVpip = limperOpps.length ? avg(limperOpps, 'vpip', avgVpip) : avgVpip;
+  const limperAvgLimp = limperOpps.length ? avg(limperOpps, 'limpFreq', avgLimp) : avgLimp;
+
+  const bbOpp = behind.find((o) => o.position === 'BB') || opps.find((o) => o.position === 'BB') || null;
+  const bbPfr = bbOpp?.profile?.pfr ?? behindPfr;
+
+  const isLoosePassiveTable = avgVpip >= 0.42 && avgPfr <= 0.14;
+  const isVeryLooseTable = avgVpip >= 0.60 && avgCallRaise >= 0.70;
   const lowFoldEquity = avgCallRaise >= 0.55;
-  const lowSqueezeRisk = behind.length <= 2 && behindPfr <= 0.15;
+  const lowSqueezeRisk = behind.length <= 2 && behindPfr <= 0.12;
 
   return {
     avgVpip,
@@ -221,7 +259,11 @@ function summarizeTableTendencies(snapshot) {
     avgBluff,
     behindCount: behind.length,
     behindPfr,
+    limperAvgVpip,
+    limperAvgLimp,
+    bbPfr,
     isLoosePassiveTable,
+    isVeryLooseTable,
     lowFoldEquity,
     lowSqueezeRisk
   };
@@ -234,8 +276,8 @@ function summarizeTableTendencies(snapshot) {
 export function recommendPreflopStrategy(snapshot) {
   const hand = classifyPreflopHand(snapshot.heroCards);
   const pos = snapshot.heroPosition;
-  const bb = snapshot.bigBlind || 2;
-  const effBB = (snapshot.effectiveStack || 200) / bb;
+  const bb = snapshot.bigBlind || 10;
+  const effBB = (snapshot.effectiveStack || 1000) / bb;
   const limpers = snapshot.limpersBefore || 0;
   const raises = snapshot.raisesBefore || 0;
   const toCall = snapshot.toCall || 0;
@@ -258,7 +300,8 @@ export function recommendPreflopStrategy(snapshot) {
   else if (limpers >= 2) situation = 'multiple_limpers';
 
   let primary = 'fold'; // 'fold' | 'check' | 'call' | 'raise'
-  let acceptable = [];
+  let acceptable = []; // Good alternatives (never penalized as mistakes)
+  let marginalActions = []; // Defensible/marginal actions (not graded as clear mistakes)
   let recommendedSizeBB = null;
   let principle = 'Position-dependent starting-hand selection';
   let explanation = '';
@@ -274,9 +317,9 @@ export function recommendPreflopStrategy(snapshot) {
     let borderlineOpen = false;
 
     if (pos === 'UTG') {
-      // 7-handed UTG is slightly tighter than 6-max UTG/LJ
-      shouldOpen = hand.isSolidPlayable || (hand.pair && hand.hi >= 7);
-      borderlineOpen = hand.notation === '66' || hand.notation === 'A9s' || hand.notation === 'A5s' || hand.notation === 'KTs';
+      // Conservative 6-max UTG: AJo+ for offsuit aces, ATo borderline, A9o and offsuit connectors folded
+      shouldOpen = hand.isSolidPlayable || (hand.pair && hand.hi >= 6) || hand.notation === 'A9s' || hand.notation === 'A5s' || hand.notation === 'T9s';
+      borderlineOpen = hand.notation === 'ATo' || hand.notation === '55' || hand.notation === 'KJo' || hand.notation === '98s' || hand.notation === 'A4s';
     } else if (pos === 'LJ') {
       shouldOpen = hand.isSolidPlayable || (hand.pair && hand.hi >= 6) || hand.notation === 'A9s' || hand.notation === 'A5s' || hand.notation === 'T9s';
       borderlineOpen = hand.notation === '55' || hand.notation === 'ATo' || hand.notation === 'KJo' || hand.notation === '98s';
@@ -298,52 +341,104 @@ export function recommendPreflopStrategy(snapshot) {
       borderlineOpen =
         (hand.suited && hand.hi >= 9 && hand.gap <= 3) ||
         (hand.hi === 13 && !hand.suited && hand.lo >= 9) ||
-        (hand.hi === 14 && !suitedFromHand(hand) && hand.lo >= 6 && pos === 'BTN');
-    }
-
-    // Adjustment when opponents behind rarely fold to raises: tighten bottom of early/mid steals slightly
-    if (table.lowFoldEquity && !hand.isSolidPlayable && (isEarly || isMiddle) && hand.isBorderlineOffsuitBroadway) {
-      shouldOpen = false;
-      borderlineOpen = false;
+        (hand.hi === 14 && !hand.suited && loRank(hand) >= 6 && pos === 'BTN');
     }
 
     if (shouldOpen) {
       primary = 'raise';
       if (isSB && !hand.isStrongValue && table.isLoosePassiveTable) {
-        acceptable = ['call']; // SB completing vs passive BB can be reasonable
+        acceptable = ['call']; // SB completing vs passive BB is a reasonable alternative
       }
       principle = 'Raise or fold first-in rather than open-limping';
-      explanation = `${hand.notation} is strong enough to open-raise from ${pos}. Raising builds the pot with good cards, takes the betting initiative, and avoids inviting multiway cheap flops.${table.lowFoldEquity ? ' Because this table calls raises frequently, a slightly larger 3 BB open extracts extra value from weaker calls.' : ''}`;
+      explanation = `${hand.notation} is strong enough to open-raise from ${pos} with ${table.behindCount} player${table.behindCount === 1 ? '' : 's'} left to act behind you. Raising builds the pot with stronger cards and takes the betting initiative.${table.lowFoldEquity ? ` Because opponents behind call raises often (~${Math.round(table.avgCallRaise * 100)}%), opening to ~${recommendedSizeBB} BB builds value when you are ahead.` : ''}`;
     } else if (borderlineOpen) {
-      primary = table.lowFoldEquity ? 'fold' : 'raise';
+      primary = table.isVeryLooseTable && isEarly ? 'fold' : 'raise';
       acceptable = [primary === 'raise' ? 'fold' : 'raise'];
       closeSpot = true;
-      principle = 'Adapt borderline hands to position and table fold equity';
-      explanation = `${hand.notation} sits right on the edge of a ${pos} opening range. ${table.lowFoldEquity ? 'At a loose-passive table where players behind rarely fold, folding marginal hands avoids tough multiway pots.' : 'Raising is reasonable when players behind fold often, while folding is also disciplined.'}`;
+      principle = 'Adapt borderline hands to position and how often opponents behind fold';
+      explanation = `${hand.notation} sits right on the boundary of a ${pos} opening range (${table.behindCount} player${table.behindCount === 1 ? '' : 's'} left to act). ${table.isVeryLooseTable ? 'At a very loose table where multiple players call raises, folding avoids dominated multiway spots out of position, while opening is still a reasonable alternative if you navigate postflop carefully.' : 'Opening for value/initiative and folding conservatively are both reasonable here.'}`;
     } else {
       primary = 'fold';
-      if (isSB && (hand.isSuitedConnector || hand.isSmallPair || hand.isSuitedAce)) {
+      if (isSB && hand.isSbCompletable && table.bbPfr <= 0.10) {
         acceptable = ['call'];
       }
-      principle = 'Fold weak hands early and avoid open-limping';
-      explanation = `${hand.notation} is too weak to profitably open from ${pos} with ${table.behindCount} player${table.behindCount === 1 ? '' : 's'} left to act behind you. Open-limping puts chips in with a weak, easily dominated hand and invites raises or multiway trouble.`;
+      if (hand.isOffsuitConnector && isEarly) {
+        principle = 'Avoid opening offsuit connectors from early position';
+        explanation = `${hand.notation} is an offsuit connector from ${pos} with ${table.behindCount} players left to act behind you. Unlike suited connectors, offsuit connectors cannot make a two-card flush, often flop weak one-pair hands with poor showdown value, and face domination in multiway pots—especially when loose opponents rarely fold. From the Button or Cutoff against tighter blinds, connected hands become much more playable.`;
+      } else if (hand.isDominatedOffsuitAce && isEarly) {
+        principle = 'Avoid dominated offsuit Aces from early position';
+        explanation = `${hand.notation} from ${pos} (${table.behindCount} players behind) suffers from kicker domination: when an Ace flops in a multiway pot, continuing opponents frequently hold AT, AJ, AQ, or AK. For beginner discipline from early position, AJo is a solid baseline cutoff with ATo borderline, while A9o and weaker offsuit Aces are best folded rather than open-limped.`;
+      } else {
+        principle = 'Fold weak hands early and avoid open-limping';
+        explanation = `${hand.notation} is too weak to profitably open from ${pos} with ${table.behindCount} player${table.behindCount === 1 ? '' : 's'} left to act behind you. Open-limping puts money in with a weak, easily dominated hand and invites multiway trouble without initiative.`;
+      }
     }
   }
 
-  // --- 2. FACING ONE LIMPER ---
+  // --- 2. SMALL BLIND FACING LIMPERS (Section 5: discounted completion!) ---
+  else if (situation === 'sb_facing_limps') {
+    recommendedSizeBB = Math.min(7, 3.5 + limpers);
+    sources = ['blinds_limpers_gtowizard', 'limping_pokerstars', 'passive_tables_upswing'];
+
+    const sbValueRaise = hand.isPremium || hand.notation === 'TT' || hand.notation === 'AQo' || hand.notation === 'AJs' || hand.notation === 'KQs';
+
+    if (sbValueRaise) {
+      primary = 'raise';
+      acceptable = !hand.isPremium && limpers >= 3 ? ['call'] : [];
+      principle = 'Raise strong hands from the Small Blind for value over limpers';
+      explanation = `With ${hand.notation} in the Small Blind against ${limpers} limper${limpers > 1 ? 's' : ''}, your hand is far ahead of wide limping ranges. Raising larger (~${recommendedSizeBB} BB) builds value from worse calls. ${limpers >= 3 && !hand.isPremium ? 'Because you will act first postflop in a multiway pot, completing is also a lower-variance alternative.' : ''}`;
+    } else if (hand.isSbCompletable && table.bbPfr <= 0.14) {
+      primary = 'call';
+      // Playable hands like KJo, QJo, ATo: completing is preferred; raising can be marginal; folding is conservative
+      if (hand.isSolidPlayable || hand.notation === 'KJo' || hand.notation === 'ATo' || hand.notation === 'QJo') {
+        marginalActions = ['raise', 'fold'];
+      } else {
+        acceptable = ['fold'];
+      }
+      principle = 'Distinguish discounted Small Blind completion from early-position open-limping';
+      explanation = `Completing the Small Blind with ${hand.notation} is very different from open-limping early: you already posted half a blind and only pay ${formatMoney(toCall)} into a ${formatMoney(snapshot.pot)} pot (${potOdds.ratioLabel}, ${potOdds.requiredEquityPct}% immediate odds) with a passive Big Blind behind (${Math.round(table.bbPfr * 100)}% PFR). Because you will act first postflop against ${limpers} limper${limpers > 1 ? 's' : ''}, completing cheaply is generally preferable to bloating the pot out of position. If the Big Blind raised aggressively or stacks were very short, folding would become more attractive.`;
+    } else if (hand.isWeakOffsuitAce) {
+      primary = 'fold';
+      marginalActions = ['call'];
+      principle = 'Beware reverse implied odds with weak offsuit Aces out of position';
+      explanation = `Even at ${potOdds.ratioLabel} from the Small Blind, ${hand.notation} plays awkwardly out of position against ${limpers} limpers because an Ace-high flop frequently gets outkicked. Folding avoids reverse implied odds, though completing for half a blind is a marginal option if you can fold top pair cleanly under pressure.`;
+    } else {
+      primary = 'fold';
+      principle = 'Fold unplayable trash even at discounted Small Blind odds';
+      explanation = `Even though completing only costs ${formatMoney(toCall)}, ${hand.notation} rarely flops strong hands and plays poorly acting first against ${limpers} limper${limpers > 1 ? 's' : ''}. Saving half a blind adds up over time.`;
+    }
+  }
+
+  // --- 3. FACING ONE LIMPER (non-SB, non-BB) ---
   else if (situation === 'one_limper') {
-    recommendedSizeBB = 4; // 3BB + 1BB per limper
+    recommendedSizeBB = table.lowFoldEquity ? 4.5 : 4; // 3–3.5 BB + 1 BB for the limper
     sources = ['limpers_gtowizard', 'multi_limpers_upswing'];
 
-    const isoStrong = hand.isSolidPlayable || (isLate && hand.isMediumPlayable);
-    const isoBorderline =
-      (isLate && (hand.isBorderlineOffsuitBroadway || hand.isSuitedConnector || hand.isSmallPair)) ||
-      (isMiddle && (hand.notation === 'ATo' || hand.notation === 'KJo' || hand.notation === '77' || hand.notation === '66'));
+    const limperIsUltraLoose = table.limperAvgVpip >= 0.55 || table.limperAvgLimp >= 0.45;
+    const isoStrong =
+      hand.isSolidPlayable ||
+      (isLate && hand.isMediumPlayable) ||
+      (limperIsUltraLoose && !isEarly && (hand.notation === 'ATo' || hand.notation === 'KJo' || hand.notation === 'A9s' || hand.notation === 'A8s'));
 
-    if (isoStrong) {
+    const isoClose =
+      (isMiddle && (hand.notation === 'ATo' || hand.notation === 'KJo' || hand.notation === 'QJo' || hand.notation === '66' || hand.notation === '55')) ||
+      (isLate && (hand.isBorderlineOffsuitBroadway || hand.isSuitedConnector || hand.isSmallPair || hand.notation === 'A9o'));
+
+    if (isoStrong && !(isMiddle && hand.isMarginalBroadway && table.behindCount >= 3 && table.lowFoldEquity)) {
       primary = 'raise';
-      principle = 'Isolate a single limper with strong hands and larger sizing';
-      explanation = `Against one limper, ${hand.notation} is far ahead of a capped limping range. Raising to roughly ${recommendedSizeBB} BB builds value, punishes weak calls, and tries to play heads-up in position.`;
+      if (isMiddle && (hand.notation === 'ATo' || hand.notation === 'KJo')) {
+        acceptable = ['fold'];
+      }
+      principle = 'Isolate a loose limper with hands that dominate their wide range';
+      explanation = `Against a limper playing roughly ${Math.round(table.limperAvgVpip * 100)}% of hands, ${hand.notation} from ${pos} is ahead of their capped limping range. Raising to ~${recommendedSizeBB} BB builds value and works to take initiative.${table.behindCount >= 3 ? ` With ${table.behindCount} players still behind you, folding is a reasonable conservative alternative if they frequently over-call.` : ''}`;
+    } else if (isoClose && limperIsUltraLoose) {
+      // Section 7 (Hand #15): ATo in HJ vs 76% VPIP UTG limper with 4 loose players behind!
+      primary = isLate ? 'raise' : 'fold';
+      acceptable = [primary === 'raise' ? 'fold' : 'raise'];
+      marginalActions = isLate ? ['call'] : [];
+      closeSpot = true;
+      principle = 'Balance dominating a wide limper against multiway risk from loose players behind';
+      explanation = `Against an opponent limping ~${Math.round(table.limperAvgVpip * 100)}% of hands, ${hand.notation} dominates many of their holdings—so raising (~${recommendedSizeBB} BB) is a reasonable play. However, with ${table.behindCount} loose player${table.behindCount === 1 ? '' : 's'} still left to act behind you who rarely fold, folding is also a reasonable conservative choice to avoid bloated multiway pots. Limping behind from ${pos} is generally less desirable because it gives up initiative while players remain behind.`;
     } else if (hand.isSmallPair || (hand.isSuitedConnector && isLate)) {
       if (isLate && effBB >= 60 && table.lowSqueezeRisk) {
         primary = 'call';
@@ -353,34 +448,27 @@ export function recommendPreflopStrategy(snapshot) {
         sources = ['multi_limpers_upswing', 'reddit_limp_sc', 'reddit_critique_sc'];
       } else {
         primary = 'fold';
-        acceptable = ['call'];
+        acceptable = hand.isSmallPair && effBB >= 70 ? ['call'] : [];
         principle = 'Speculative hands need position and low raise risk';
-        explanation = `${hand.notation} struggles when you are out of position or have multiple players left to act who could raise behind you. Folding saves chips in tough multiway spots.`;
+        explanation = `${hand.notation} struggles when you are out of position or have ${table.behindCount} players left to act behind you. Folding keeps you out of tricky multiway spots${hand.isSmallPair ? ', though overlimping deep is a reasonable alternative if players behind rarely raise' : ''}.`;
       }
-    } else if (isoBorderline && !table.lowFoldEquity) {
-      primary = 'raise';
-      acceptable = ['fold'];
-      closeSpot = true;
-      principle = 'Adjust isolation range to how often limpers fold';
-      explanation = `${hand.notation} can profitably isolate a single limper from ${pos} when opponents fold reasonably often. If they call almost everything, folding or sticking to stronger high-card hands is safer.`;
     } else {
       primary = 'fold';
       if (hand.isWeakOffsuitAce) {
         principle = 'Avoid dominated weak offsuit Aces against limpers';
-        explanation = `${hand.notation} looks tempting because of the Ace, but weak offsuit Aces suffer from reverse implied odds: when an Ace flops, a limper who continues often has a better kicker or two pair.`;
+        explanation = `${hand.notation} looks tempting because of the Ace, but weak offsuit Aces suffer from reverse implied odds: when an Ace flops, a continuing opponent often holds a better kicker or two pair.`;
       } else {
         principle = 'Do not limp weak hands just because the price looks cheap';
-        explanation = `${hand.notation} lacks the high-card strength to isolate for value and lacks the nutted multiway potential to justify limping behind from ${pos}. Folding is the disciplined play.`;
+        explanation = `${hand.notation} lacks the high-card strength to isolate for value from ${pos} (${table.behindCount} players left behind) and lacks the nut-making multiway potential to justify overlimping. Folding is the disciplined play.`;
       }
     }
   }
 
-  // --- 3. FACING MULTIPLE LIMPERS (2+) ---
-  else if (situation === 'multiple_limpers' || situation === 'sb_facing_limps') {
+  // --- 4. FACING MULTIPLE LIMPERS (2+, non-SB, non-BB) ---
+  else if (situation === 'multiple_limpers') {
     recommendedSizeBB = Math.min(7, 3 + limpers);
     sources = ['multi_limpers_upswing', 'limpers_gtowizard', 'reddit_passive_preflop'];
 
-    // Against multiple limpers who rarely fold, tighten isolation range to strong linear value!
     const valueIso =
       hand.isStrongValue ||
       (!isEarly && (hand.notation === 'AJs' || hand.notation === 'AJo' || hand.notation === 'KQo' || hand.notation === 'KJs' || hand.notation === '88')) ||
@@ -389,31 +477,32 @@ export function recommendPreflopStrategy(snapshot) {
     const goodOverlimp =
       (hand.isSmallPair || hand.isSuitedAce || hand.isSuitedConnector || (hand.isSuitedOneGapper && isLate)) &&
       effBB >= 50 &&
-      (isLate || isSB || (isMiddle && hand.isSmallPair && table.lowSqueezeRisk));
+      (isLate || (isMiddle && hand.isSmallPair && table.lowSqueezeRisk));
 
     if (valueIso) {
       primary = 'raise';
-      // On SB with medium pair like 77/88 or AJo against 3+ limpers, overlimping can be an acceptable alternative
-      if (isSB && !hand.isPremium && limpers >= 3) {
-        acceptable = ['call'];
-      }
-      principle = 'Raise strong hands for value against multiple limpers — and tighten your isolation range';
-      explanation = `With ${limpers} limpers already in, ${hand.notation} is a clear value raise (around ${recommendedSizeBB} BB). Against multiple loose-passive players, you have less fold equity, so you raise for value with a tighter, stronger range rather than isolating light.`;
+      principle = 'Raise strong hands for value against multiple limpers — and size up appropriately';
+      explanation = `With ${limpers} limpers already in, ${hand.notation} is a clear value raise (around ${recommendedSizeBB} BB). Against multiple loose-passive players, fold equity is low, so you raise with a strong linear range for value rather than isolating light.`;
     } else if (goodOverlimp) {
       primary = 'call';
-      acceptable = hand.isLowSuitedConnector ? ['fold'] : ['fold'];
+      acceptable = ['fold'];
       if (hand.isSuitedAce && isLate && limpers === 2) acceptable.push('raise');
       principle = 'Overlimp speculative hands only with position, deep stacks, and low raise risk';
       const scDebate = hand.isLowSuitedConnector
-        ? ' Note that strategy sources debate low suited connectors multiway: while deep passive pots offer cheap implied odds, you must beware reverse implied odds (making the lower end of a straight or a dominated flush) and be ready to fold if you miss.'
-        : ' Pocket pairs and suited Aces play well multiway because sets and nut flushes win big pots against loose opponents.';
-      explanation = `Limping behind with ${hand.notation} from ${pos} after ${limpers} passive limpers is reasonable with deep stacks (~${Math.round(effBB)} BB) and low squeeze risk behind (${table.behindCount} left to act).${scDebate}`;
+        ? ' Note that strategy sources debate low suited connectors multiway: deep passive pots offer cheap implied odds, but you must beware reverse implied odds (making the lower end of a straight or a dominated flush) and be ready to fold when you miss.'
+        : ' Pocket pairs and suited Aces play well multiway because sets and nut flushes win big pots against loose callers.';
+      explanation = `Limping behind with ${hand.notation} from ${pos} after ${limpers} passive limpers is reasonable with deep stacks (~${Math.round(effBB)} BB) and low raise risk behind (${table.behindCount} player${table.behindCount === 1 ? '' : 's'} left to act).${scDebate}`;
       sources = ['multi_limpers_upswing', 'reddit_limp_sc', 'reddit_critique_sc', 'reddit_live_limping'];
+    } else if (isLate && (hand.notation === 'ATo' || hand.notation === 'KJo' || hand.notation === 'QJo') && table.limperAvgVpip >= 0.55) {
+      primary = 'call';
+      acceptable = ['fold', 'raise'];
+      closeSpot = true;
+      principle = 'Adjust playable broadways in late position against very wide limpers';
+      explanation = `On the ${pos} against ${limpers} very loose limpers (~${Math.round(table.limperAvgVpip * 100)}% VPIP), ${hand.notation} has solid playability in position. Overlimping cheaply, folding conservatively, or raising larger (~${recommendedSizeBB} BB) for value are all defensible depending on how sticky the table is—just avoid falling in love with top pair if heavy multiway action erupts.`;
     } else {
       primary = 'fold';
       if (hand.isBorderlineOffsuitBroadway && isLate && table.lowSqueezeRisk) {
-        acceptable = ['call'];
-        closeSpot = true;
+        marginalActions = ['call'];
       }
       if (hand.isWeakOffsuitAce) {
         principle = 'Fold weak offsuit Aces in multiway limped pots';
@@ -421,7 +510,7 @@ export function recommendPreflopStrategy(snapshot) {
         sources = ['multi_limpers_upswing', 'multiway_preflop_upswing'];
       } else if (hand.isBorderlineOffsuitBroadway) {
         principle = 'Offsuit broadways lose value multiway and out of position';
-        explanation = `${hand.notation} plays much worse in multiway limped pots than it looks, especially ${isLate ? 'if someone behind raises' : 'out of position'}. It gets dominated by better broadways and misses flops often. Folding is generally cleaner${isLate ? ', though overlimping in late position is a marginal alternative if players behind are very passive' : ''}.`;
+        explanation = `${hand.notation} plays much worse in multiway limped pots from ${pos} than it looks. It gets dominated by better broadways and misses flops often. Folding is cleaner${isLate ? ', though overlimping on the Button is a marginal alternative if the blinds rarely raise' : ''}.`;
       } else {
         principle = 'Resist limping weak hands just because everyone else limped';
         explanation = `${hand.notation} does not have the high-card strength to raise ${limpers} limpers or the nut-making potential to justify overlimping from ${pos}. Folding protects your stack from tricky multiway flops.`;
@@ -429,32 +518,37 @@ export function recommendPreflopStrategy(snapshot) {
     }
   }
 
-  // --- 4. BIG BLIND CHECKING / RAISING OVER LIMPERS ---
+  // --- 5. BIG BLIND CHECKING / RAISING OVER LIMPERS (Section 8) ---
   else if (situation === 'bb_facing_limps' || situation === 'bb_option') {
-    recommendedSizeBB = Math.min(7, 3 + limpers);
-    sources = ['multi_limpers_upswing', 'limpers_gtowizard'];
+    recommendedSizeBB = Math.min(7, 3.5 + limpers);
+    sources = ['blinds_limpers_gtowizard', 'multi_limpers_upswing', 'limpers_gtowizard'];
 
     if (hand.isStrongValue || (limpers === 1 && hand.isSolidPlayable)) {
       primary = 'raise';
       acceptable = !hand.isPremium && limpers >= 3 ? ['check'] : [];
-      principle = 'Punish limpers from the Big Blind with premium hands';
-      explanation = `You have ${hand.notation} in the Big Blind against ${limpers} limper${limpers > 1 ? 's' : ''}. Raising to ~${recommendedSizeBB} BB builds a pot with a major hand-strength advantage instead of letting everyone realize equity for free.`;
+      principle = 'Punish limpers from the Big Blind with strong value hands';
+      explanation = `You have ${hand.notation} in the Big Blind against ${limpers} limper${limpers > 1 ? 's' : ''}. Raising larger (~${recommendedSizeBB} BB) builds value against wide limping ranges instead of giving everyone a free flop.`;
+    } else if (hand.isSuitedAce || hand.isSolidPlayable || (hand.pair && hand.hi >= 7)) {
+      // Section 8 (Hand #35): A6s in BB vs 3 limpers -> Check preferred, Raise is a Good Alternative / Marginal (NOT likely mistake!)
+      primary = 'check';
+      acceptable = ['raise'];
+      principle = 'Take your free flop in the Big Blind, or size up selectively with high-potential hands';
+      explanation = `Because you already posted the Big Blind, checking ${hand.notation} lets you see the flop for free without inflating a multiway pot (remember, postflop you act after the Small Blind, though before the other ${Math.max(1, limpers - 1)} positions). Raising is also a reasonable alternative with a suited Ace or strong hand—just use a larger size (~${recommendedSizeBB} BB) rather than a small 2.5–3 BB raise that gives every limper an easy call.`;
     } else {
       primary = 'check';
-      if (hand.isSolidPlayable && limpers >= 2) acceptable = ['raise'];
-      principle = 'Take your free flop in the Big Blind with non-premium hands';
-      explanation = `In the Big Blind you will be out of position for the rest of the hand. Checking your option with ${hand.notation} realizes your equity for free without bloating a multiway pot out of position.`;
+      if (hand.isMediumPlayable) marginalActions = ['raise'];
+      principle = 'Take your free flop in the Big Blind with speculative and marginal hands';
+      explanation = `You have already posted the Big Blind and can see the flop for free with ${hand.notation}. Checking realizes your equity at zero extra cost without bloating a multiway pot where you act before most opponents postflop (all seats except the Small Blind).`;
     }
   }
 
-  // --- 5. FACING A SINGLE RAISE ---
+  // --- 6. FACING A SINGLE RAISE (Section 3: Set-Mining!) ---
   else if (situation === 'facing_raise' || situation === 'bb_facing_raise') {
     sources = ['preflop_6max_upswing', 'multiway_preflop_upswing', 'pot_odds_pokerstars'];
 
-    // Determine raiser's tightness from public profile
     const raiserAction = snapshot.preflopAggressor;
     const raiserOpp = (snapshot.opponentsInHand || []).find((o) => o.seat === raiserAction?.seat);
-    const raiserPfr = raiserOpp?.profile?.pfr ?? 0.12;
+    const raiserPfr = raiserOpp?.profile?.pfr ?? 0.06;
     const raiserIsTightPassive = raiserPfr <= 0.10;
     const callersAlready = (snapshot.streetActions || []).filter((a) => a.type === 'call').length;
 
@@ -462,19 +556,7 @@ export function recommendPreflopStrategy(snapshot) {
       hand.isPremium ||
       (!raiserIsTightPassive && (hand.notation === 'TT' || hand.notation === 'AQs' || hand.notation === 'AQo' || hand.notation === 'KQs'));
 
-    // Set mining math: call with small/medium pocket pair if effective stack >= ~13x toCall (or 11x with extra callers)
     const stackToCallRatio = toCall > 0 ? snapshot.effectiveStack / toCall : 99;
-    const setMineGood =
-      hand.pair &&
-      stackToCallRatio >= (callersAlready >= 1 ? 11 : 14) &&
-      toCallBB <= 6;
-
-    const solidCall =
-      hand.isStrongValue ||
-      hand.isSolidPlayable ||
-      setMineGood ||
-      (isBB && toCallBB <= 3.5 && (hand.isMediumPlayable || hand.isSuitedConnector || hand.isSuitedAce)) ||
-      (isLate && toCallBB <= 3.5 && (hand.isSuitedAce || (hand.isSuitedConnector && effBB >= 75 && callersAlready >= 1)));
 
     if (strong3Bet && snapshot.legalActions?.canRaise) {
       primary = 'raise';
@@ -482,36 +564,62 @@ export function recommendPreflopStrategy(snapshot) {
       if (!hand.isPremium) acceptable = ['call'];
       principle = '3-bet premium hands for value rather than slow-playing';
       explanation = `${hand.notation} is strong enough to reraise (3-bet) for value against an open raise.${raiserIsTightPassive ? ' Even against a tighter raiser, your premium hand wants to build the pot and avoid going multiway.' : ' Reraising charges loose callers behind and builds the pot while you are ahead.'}`;
-    } else if (solidCall) {
-      primary = 'call';
-      if (hand.isSmallPair) {
-        acceptable = toCallBB >= 4.5 ? ['fold'] : [];
-        principle = 'Use stack depth and implied odds when set-mining with small pocket pairs';
-        explanation = `Calling a ${toCallBB.toFixed(1)} BB raise with ${hand.notation} is profitable primarily for set-mining: you have about ${Math.round(stackToCallRatio)}× the call amount in effective stacks${callersAlready ? ` plus ${callersAlready} other caller(s)` : ''}. Plan to play cautiously if you miss a set on the flop.`;
-        sources = ['pot_odds_pokerstars', 'multiway_preflop_upswing'];
-      } else if (isBB) {
-        principle = 'Defend the Big Blind selectively when pot odds are favorable';
-        explanation = `You already have 1 BB invested and face ${toCallBB.toFixed(1)} BB more (needing ${potOdds.requiredEquityPct}% equity to break even on raw pot odds). ${hand.notation} has enough playability to defend here.`;
-      } else {
-        if (hand.isBorderlineOffsuitBroadway || (raiserIsTightPassive && !hand.isStrongValue)) {
-          acceptable = ['fold'];
-          closeSpot = true;
-        }
-        principle = 'Call raises with hands that play well against the raiser’s range';
-        explanation = `${hand.notation} has solid playability to call from ${pos} against a ${toCallBB.toFixed(1)} BB raise.${raiserIsTightPassive ? ' Keep in mind this opponent raises infrequently, so their range is stronger than a typical limper’s.' : ''}`;
-      }
-    } else {
-      primary = 'fold';
-      if (hand.pair && stackToCallRatio >= 9 && stackToCallRatio < 14) {
+    } else if (hand.isSmallPair || (hand.pair && hand.hi <= 8)) {
+      // Dedicated Set-Mining Model (Section 3 — Hand #1: 44 on BTN vs $0.25 raise + caller)
+      sources = ['set_mining_pokernews', 'pot_odds_pokerstars', 'multiway_preflop_upswing'];
+      const favorableSetMine =
+        stackToCallRatio >= 18 &&
+        toCallBB <= 5 &&
+        (isLate || isBB || callersAlready >= 1) &&
+        table.behindPfr <= 0.12;
+      const marginalSetMine = stackToCallRatio >= 12 && toCallBB <= 6;
+
+      if (favorableSetMine) {
+        primary = 'call';
+        // Crucial Section 3 fix: Folding a small pair is STILL an acceptable conservative alternative — NEVER a likely mistake!
+        acceptable = ['fold'];
+        principle = 'Evaluate set-mining with stack-to-call ratio, position, callers, and squeeze risk';
+        explanation = `A pocket pair flops a set or better about 11.8% of the time (~7.5-to-1). Calling ${formatMoney(toCall)} with ${hand.notation} from ${pos} is reasonable here because effective stacks are deep (~${Math.round(stackToCallRatio)}× the call, well above the common 15–20× heuristic)${callersAlready ? `, ${callersAlready} other player${callersAlready > 1 ? 's have' : ' has'} already called` : ''}, and squeeze risk behind is low (${table.behindCount} passive player${table.behindCount === 1 ? '' : 's'} left). That said, the 15–20× guideline is a heuristic—not a guarantee of profit, since you can still fail to get paid or lose after flopping a set—so folding conservatively is also a reasonable alternative. With shallower stacks, a larger raise, or aggressive squeezers behind, folding becomes clearly preferable.`;
+      } else if (marginalSetMine) {
+        primary = 'fold';
         acceptable = ['call'];
         closeSpot = true;
+        principle = 'Set-mining is borderline when stack depth, position, or squeeze risk is marginal';
+        explanation = `Pocket pairs flop a set ~11.8% of the time, and with ~${Math.round(stackToCallRatio)}× the call in effective stacks from ${pos}, this is a borderline set-mining spot. Both folding and calling are defensible depending on how reliably the raiser will pay off a set—if the raise were smaller or stacks deeper (20×+), calling would become more attractive.`;
+      } else {
+        primary = 'fold';
+        principle = 'Fold small pocket pairs when effective stacks are too shallow to set-mine';
+        explanation = `Because a pocket pair only flops a set ~11.8% of the time, calling ${formatMoney(toCall)} with only ~${Math.round(stackToCallRatio)}× the call in effective stacks falls well below the 15–20× set-mining heuristic. Folding preserves your stack for better spots.`;
       }
-      principle = 'Respect raises — especially from passive opponents — and fold dominated hands';
-      explanation = `${hand.notation} is too weak or too easily dominated facing a ${toCallBB.toFixed(1)} BB raise from ${raiserOpp?.name || 'an opponent'}${raiserIsTightPassive ? ' (who rarely raises without a strong hand)' : ''}.${hand.pair ? ` With only ~${Math.round(stackToCallRatio)}× the call amount behind, your implied odds to set-mine are too thin.` : ' Folding preserves chips for better spots.'}`;
+    } else {
+      const solidCall =
+        hand.isStrongValue ||
+        hand.isSolidPlayable ||
+        (isBB && toCallBB <= 3.5 && (hand.isMediumPlayable || hand.isSuitedConnector || hand.isSuitedAce)) ||
+        (isLate && toCallBB <= 3.5 && (hand.isSuitedAce || (hand.isSuitedConnector && effBB >= 75 && callersAlready >= 1)));
+
+      if (solidCall) {
+        primary = 'call';
+        if (isBB) {
+          principle = 'Defend the Big Blind selectively when pot odds and playability align';
+          explanation = `You already have 1 BB invested and face ${formatMoney(toCall)} more (${potOdds.ratioLabel}, ${potOdds.requiredEquityPct}% immediate pot odds). ${hand.notation} has enough playability to defend here—though keep in mind raw preflop equity is harder to realize out of position in multiway pots.`;
+        } else {
+          if (hand.isBorderlineOffsuitBroadway || (raiserIsTightPassive && !hand.isStrongValue)) {
+            acceptable = ['fold'];
+            closeSpot = true;
+          }
+          principle = 'Call raises with hands that play well against the raiser’s range';
+          explanation = `${hand.notation} has solid playability to call from ${pos} against a ${toCallBB.toFixed(1)} BB raise.${raiserIsTightPassive ? ' Because this opponent raises rarely, their range is much stronger than a limper’s—folding marginal hands is also reasonable.' : ''}`;
+        }
+      } else {
+        primary = 'fold';
+        principle = 'Respect raises — especially from passive opponents — and fold dominated hands';
+        explanation = `${hand.notation} is too weak or too easily dominated facing a ${toCallBB.toFixed(1)} BB raise from ${raiserOpp?.name || 'an opponent'}${raiserIsTightPassive ? ' (who rarely raises without a strong hand)' : ''}. Folding avoids tough postflop spots with reverse implied odds.`;
+      }
     }
   }
 
-  // --- 6. FACING A RERAISE (3-BET+) ---
+  // --- 7. FACING A RERAISE (3-BET+) ---
   else if (situation === 'facing_reraise') {
     sources = ['preflop_6max_upswing', 'passive_tables_upswing'];
     const ultraPremium = hand.notation === 'AA' || hand.notation === 'KK' || hand.notation === 'QQ' || hand.notation === 'AKs';
@@ -539,6 +647,7 @@ export function recommendPreflopStrategy(snapshot) {
     hand,
     primary,
     acceptable,
+    marginalActions,
     recommendedSizeBB,
     principle,
     explanation,
@@ -549,32 +658,39 @@ export function recommendPreflopStrategy(snapshot) {
   };
 }
 
-function suitedFromHand(hand) {
-  return hand.suited;
+function loRank(hand) {
+  return hand.lo;
 }
 
 function evaluatePreflopDecision(snapshot, rangeEquity) {
   const rec = recommendPreflopStrategy(snapshot);
   const chosenRaw = snapshot.chosenAction?.type || 'fold';
   const chosen = normalizeActionGroup(chosenRaw);
-  const bb = snapshot.bigBlind || 2;
+  const bb = snapshot.bigBlind || 10;
+  const limpers = snapshot.limpersBefore || 0;
 
   let assessment = 'good';
   const mistakeTags = [];
+  let sizingNote = '';
+
+  // Evaluate raise sizing whenever Hero chose to raise (Section 9)
+  if (chosen === 'raise' && snapshot.chosenAction?.toAmount) {
+    const heroBB = snapshot.chosenAction.toAmount / bb;
+    if (limpers >= 2 && heroBB <= 3.2) {
+      sizingNote = ` Sizing note: raising to only ${heroBB.toFixed(1)} BB (${formatMoney(snapshot.chosenAction.toAmount)}) over ${limpers} limpers gives everyone an attractive calling price and rarely isolates—when raising here, sizing larger (~${rec.recommendedSizeBB || Math.min(7, 3 + limpers)} BB) works better for value/isolation, otherwise calling or checking is often preferable.`;
+    } else if (rec.recommendedSizeBB && heroBB > Math.max(rec.recommendedSizeBB * 2.3, 10) && !rec.hand.isPremium) {
+      sizingNote = ` Sizing note: ${heroBB.toFixed(1)} BB (${formatMoney(snapshot.chosenAction.toAmount)}) is oversized for a non-premium hand, risking too many chips when called by stronger hands.`;
+    }
+  }
 
   if (chosen === rec.primary) {
-    assessment = 'good';
-    // Check if Hero open-raised with a wildly oversized/undersized bet? Keep gentle
-    if (chosen === 'raise' && rec.recommendedSizeBB && snapshot.chosenAction?.toAmount) {
-      const heroBB = snapshot.chosenAction.toAmount / bb;
-      if (heroBB > Math.max(rec.recommendedSizeBB * 2.4, 10) && !rec.hand.isPremium) {
-        assessment = 'reasonable';
-      }
-    }
+    assessment = sizingNote ? 'reasonable' : 'good';
   } else if (rec.acceptable.includes(chosen)) {
-    assessment = rec.closeSpot ? 'uncertain' : 'reasonable';
+    assessment = sizingNote ? 'marginal' : rec.closeSpot ? 'uncertain' : 'reasonable';
+  } else if (rec.marginalActions.includes(chosen)) {
+    assessment = 'marginal';
   } else {
-    // Classify the specific mistake
+    // Classify genuine mistakes cleanly
     if (chosen === 'call' && rec.primary === 'raise' && rec.situation === 'unopened') {
       assessment = 'likely_mistake';
       mistakeTags.push('open_limp');
@@ -583,7 +699,7 @@ function evaluatePreflopDecision(snapshot, rangeEquity) {
       mistakeTags.push('incorrect_call', 'loose_preflop');
       if (chosenRaw === 'limp') mistakeTags.push('open_limp');
     } else if (chosen === 'raise' && rec.primary === 'fold') {
-      assessment = rec.hand.tier === 'trash' ? 'significant_mistake' : 'likely_mistake';
+      assessment = rec.hand.tier === 'trash' || rec.hand.isOffsuitConnector ? 'significant_mistake' : 'likely_mistake';
       mistakeTags.push('loose_preflop', 'unnecessary_bluff');
     } else if (chosen === 'fold' && rec.primary === 'raise') {
       assessment = rec.hand.isPremium || rec.hand.isStrongValue ? 'significant_mistake' : 'likely_mistake';
@@ -597,7 +713,7 @@ function evaluatePreflopDecision(snapshot, rangeEquity) {
     } else if (chosen === 'check' && rec.primary === 'raise') {
       assessment = rec.hand.isPremium ? 'likely_mistake' : 'marginal';
       mistakeTags.push('missed_value');
-    } else if (chosen === 'raise' && rec.primary === 'call') {
+    } else if (chosen === 'raise' && (rec.primary === 'call' || rec.primary === 'check')) {
       assessment = 'marginal';
     } else {
       assessment = 'likely_mistake';
@@ -607,20 +723,25 @@ function evaluatePreflopDecision(snapshot, rangeEquity) {
   const chosenLabel = formatChosenAction(snapshot.chosenAction);
   const recLabel = formatRecommendedAction(rec.primary, rec.recommendedSizeBB, bb);
   const altLabels = rec.acceptable.map((a) => formatRecommendedAction(a, rec.recommendedSizeBB, bb));
+  const marginalLabels = (rec.marginalActions || []).map((a) => formatRecommendedAction(a, rec.recommendedSizeBB, bb));
 
-  // Tailor feedback sentence directly to what Hero did
   let feedbackTail = '';
   if (assessment === 'good') {
-    feedbackTail = `Your ${chosenLabel.toLowerCase()} aligns well with this situation.`;
+    feedbackTail = `Your ${chosenLabel.toLowerCase()} is the preferred line in this spot.`;
   } else if (assessment === 'reasonable' || assessment === 'uncertain') {
-    feedbackTail = `Your ${chosenLabel.toLowerCase()} is a defensible alternative here, though ${recLabel.toLowerCase()} is the primary baseline.`;
+    feedbackTail = `Your ${chosenLabel.toLowerCase()} is a good alternative here alongside ${recLabel.toLowerCase()}.`;
+  } else if (assessment === 'marginal') {
+    feedbackTail = `Your ${chosenLabel.toLowerCase()} is playable but marginal compared to ${recLabel.toLowerCase()}.`;
   } else if (mistakeTags.includes('open_limp') && rec.situation === 'unopened') {
-    feedbackTail = `Open-limping with ${rec.hand.notation} gives up the initiative and lets players behind see cheap flops. Raising or folding is much stronger.`;
+    feedbackTail = `Open-limping with ${rec.hand.notation} gives up initiative and invites cheap multiway flops—raising or folding is much stronger.`;
   } else if (chosen === 'fold' && rec.primary === 'check') {
     feedbackTail = 'Never fold when checking is free!';
   } else {
-    feedbackTail = `Instead of ${chosenLabel.toLowerCase()}, ${recLabel.toLowerCase()} is generally better in this spot.`;
+    feedbackTail = `Instead of ${chosenLabel.toLowerCase()}, ${recLabel.toLowerCase()} is generally preferable here.`;
   }
+
+  // Section 16: do not display misleading "pot odds to call the big blind" on unopened pots
+  const includePotOdds = rec.situation !== 'unopened';
 
   return {
     decisionIndex: snapshot.decisionIndex,
@@ -636,16 +757,18 @@ function evaluatePreflopDecision(snapshot, rangeEquity) {
     recommendedLabel: recLabel,
     acceptableActions: rec.acceptable,
     acceptableLabels: altLabels,
+    marginalActions: rec.marginalActions,
+    marginalLabels,
     assessment,
     assessmentMeta: ASSESSMENT_META[assessment],
     mistakeTags,
     principle: rec.principle,
-    explanation: `${rec.explanation} ${feedbackTail}`.trim(),
+    explanation: `${rec.explanation}${sizingNote} ${feedbackTail}`.trim(),
     situationLabel: formatPreflopSituation(rec.situation, snapshot.limpersBefore),
     handCategory: rec.hand.category,
     handNotation: rec.hand.notation,
     stats: {
-      potOdds: rec.potOdds,
+      potOdds: includePotOdds ? rec.potOdds : null,
       effectiveStackBB: Number(((snapshot.effectiveStack || 0) / bb).toFixed(1)),
       spr: snapshot.spr,
       rangeEquity
@@ -659,6 +782,43 @@ function evaluatePreflopDecision(snapshot, rangeEquity) {
  * POSTFLOP COACHING ENGINE
  * ========================================================================== */
 
+/**
+ * Describes ONLY the stronger hands that genuinely beat Hero's made hand on this
+ * exact board texture (Section 13: never say a flush loses to "two pair or better"!).
+ */
+function describeStrongerPossibleHands(made, tex) {
+  if (made.category === 5) {
+    // Hero has a Flush (beats high card, pair, two pair, trips, straight!)
+    if (tex.isPaired) return 'higher flushes, full houses, or quads';
+    return 'higher flushes (or a straight flush if connected)';
+  }
+  if (made.category === 4) {
+    const threats = ['higher straights'];
+    if (tex.flushPossible) threats.push('flushes');
+    if (tex.isPaired) threats.push('full houses');
+    return threats.join(', ');
+  }
+  if (made.category === 3) {
+    const threats = ['higher sets/trips'];
+    if (tex.straightPossible) threats.push('straights');
+    if (tex.flushPossible) threats.push('flushes');
+    if (tex.isPaired) threats.push('full houses');
+    return threats.join(', ');
+  }
+  if (made.category === 2) {
+    const threats = ['higher two pair', 'sets/trips'];
+    if (tex.straightPossible) threats.push('straights');
+    if (tex.flushPossible) threats.push('flushes');
+    if (tex.isPaired) threats.push('full houses');
+    return threats.join(', ');
+  }
+  // One pair or high card
+  const threats = ['better pairs/kickers', 'two pair', 'sets'];
+  if (tex.straightPossible) threats.push('straights');
+  if (tex.flushPossible) threats.push('flushes');
+  return threats.join(', ');
+}
+
 function evaluatePostflopDecision(snapshot, rangeEquity) {
   const made = classifyMadeHand(snapshot.heroCards, snapshot.board);
   const drawInfo = analyzeDraws(snapshot.heroCards, snapshot.board);
@@ -670,28 +830,60 @@ function evaluatePostflopDecision(snapshot, rangeEquity) {
   const isVeryMultiway = opps >= 3;
   const isRiver = snapshot.street === 'river';
   const facingBet = snapshot.toCall > 0;
-  const potBeforeBet = Math.max(1, snapshot.pot - snapshot.toCall);
-  const betPctOfPot = facingBet ? snapshot.toCall / potBeforeBet : 0;
 
-  // Identify the aggressor's style if facing a bet/raise
+  // Section 15: Accurate bet-size percentage relative to pot IMMEDIATELY BEFORE the bet!
+  const streetActions = snapshot.streetActions || [];
+  const streetAggressors = streetActions.filter((a) =>
+    ['bet', 'raise', 'reraise', 'allin_bet', 'allin_raise'].includes(a.type)
+  );
+  const facingRaisePostflop = facingBet && streetAggressors.length >= 2;
+  const firstAgg = streetAggressors[0] || null;
+  const lastAgg = streetAggressors[streetAggressors.length - 1] || null;
+
+  let originalBetPct = snapshot.originalBetPctOfPot || 0;
+  let potBeforeBet = snapshot.potBeforeOriginalBet || Math.max(1, snapshot.pot - snapshot.toCall);
+  if (!originalBetPct && facingBet) {
+    const firstBetAmt = firstAgg?.toAmount || firstAgg?.amount || snapshot.toCall;
+    // Subtract all money added on this street if potBefore wasn't recorded on curated drill
+    const streetTotalAdded = streetActions.reduce((s, a) => s + (a.amount || 0), 0);
+    potBeforeBet = firstAgg?.potBefore ?? Math.max(1, snapshot.pot - Math.max(snapshot.toCall, streetTotalAdded));
+    originalBetPct = Number(((firstBetAmt / potBeforeBet) * 100).toFixed(1));
+  }
+  const betPctOfPot = facingBet ? originalBetPct / 100 : 0;
+  const lastAggIsAllIn = Boolean(lastAgg && (lastAgg.type === 'allin_bet' || lastAgg.type === 'allin_raise' || lastAgg.isAllIn));
+
+  const betDescriptor = !facingBet
+    ? ''
+    : facingRaisePostflop
+      ? `${lastAggIsAllIn ? 'an all-in raise' : 'a raise'} to ${formatMoney(snapshot.currentBet)}`
+      : `${lastAggIsAllIn ? 'an all-in bet' : `a ${Math.round(originalBetPct)}% pot bet`} (${formatMoney(firstAgg?.toAmount || snapshot.toCall)} into ${formatMoney(potBeforeBet)})`;
+
+  // Identify aggressor tendencies & callers
   const aggSeat = snapshot.lastAggressor?.seat;
   const aggOpp = (snapshot.opponentsInHand || []).find((o) => o.seat === aggSeat);
-  const aggIsPassive = aggOpp ? (aggOpp.profile?.postflopAggression ?? 0.3) <= 0.30 && (aggOpp.profile?.bluffFreq ?? 0.1) <= 0.12 : table.avgPostflopAgg <= 0.32;
+  const aggIsPassive = aggOpp
+    ? (aggOpp.profile?.postflopAggression ?? 0.3) <= 0.30 && (aggOpp.profile?.bluffFreq ?? 0.1) <= 0.12
+    : table.avgPostflopAgg <= 0.32;
   const callersOfBet = facingBet
-    ? (snapshot.streetActions || []).filter((a) => a.type === 'call').length
+    ? (snapshot.streetCallersAfterLastAgg ?? streetActions.filter((a) => a.type === 'call').length)
     : 0;
-  const facingRaisePostflop =
-    facingBet &&
-    (snapshot.streetActions || []).filter((a) => ['bet', 'raise', 'reraise', 'allin_bet', 'allin_raise'].includes(a.type)).length >= 2;
 
-  // Check if Hero's hand is vulnerable or downgraded by dangerous board texture
+  // Section 11: Pair + Strong Draw (e.g. Middle/Second Pair + Nut Flush Draw!)
+  const hasPairPlusStrongDraw =
+    !isRiver &&
+    made.category === 1 &&
+    !made.boardPlays &&
+    (drawInfo.hasNutFlushDraw || (drawInfo.hasFlushDraw && !drawInfo.isOneCardFlushDraw) || drawInfo.hasOESD);
+
+  // Board danger assessment
   const boardDanger =
     (tex.fourToFlush && made.category < 5) ||
     (tex.fourToStraight && made.category < 4) ||
     (tex.flushPossible && made.category <= 2 && isMultiway) ||
-    (tex.isPaired && made.category === 4);
+    (tex.isPaired && made.category === 4) ||
+    (tex.fourToFlush && made.category === 5 && made.subType !== 'nut_flush');
 
-  // Determine effective hand bucket adjusted for multiway & board texture
+  // Effective hand strength adjusted for multiway & board texture
   let effectiveStrength = made.strengthTier; // monster | strong | medium | marginal | weak
   if (made.boardPlays) {
     effectiveStrength = 'weak';
@@ -703,12 +895,15 @@ function evaluatePostflopDecision(snapshot, rangeEquity) {
     effectiveStrength = 'medium';
   } else if ((made.subType === 'two_pair' || made.subType === 'top_two_pair') && (tex.fourToFlush || tex.fourToStraight)) {
     effectiveStrength = 'medium';
-  } else if (made.subType === 'middle_pair' && isMultiway) {
+  } else if ((made.subType === 'second_pair' || made.subType === 'middle_pair') && isMultiway && !hasPairPlusStrongDraw) {
+    effectiveStrength = 'weak';
+  } else if ((made.subType === 'third_pair' || made.subType === 'fourth_pair') && !hasPairPlusStrongDraw) {
     effectiveStrength = 'weak';
   }
 
-  let primary = 'check'; // 'fold' | 'check' | 'call' | 'bet' | 'raise'
+  let primary = 'check';
   let acceptable = [];
+  let marginalActions = [];
   let recommendedSizeFraction = null;
   let principle = '';
   let explanation = '';
@@ -719,135 +914,168 @@ function evaluatePostflopDecision(snapshot, rangeEquity) {
   if (!facingBet) {
     if (effectiveStrength === 'monster' || (effectiveStrength === 'strong' && made.category >= 2)) {
       primary = 'bet';
-      recommendedSizeFraction = tex.wetness === 'wet' ? 0.67 : isMultiway ? 0.55 : 0.6;
+      recommendedSizeFraction = isRiver ? 0.65 : tex.wetness === 'wet' ? 0.67 : isMultiway ? 0.55 : 0.6;
       if (effectiveStrength === 'strong' && isVeryMultiway && boardDanger) {
         acceptable = ['check'];
       }
       principle = 'Value bet strong hands relentlessly against loose-passive opponents';
-      explanation = `You hold ${made.detailedCategory} on ${formatCards(snapshot.board)}. Against loose-passive home-game opponents who call too wide with weaker pairs and draws, betting for value (~${Math.round(recommendedSizeFraction * 100)}% pot) is the clearest way to win chips.`;
+      const targetHands = isRiver
+        ? 'weaker made hands (like top pair, second pair, or bluff-catchers)'
+        : 'weaker pairs and drawing hands';
+      explanation = `You hold ${made.detailedCategory} on ${formatCards(snapshot.board)}. Against loose-passive opponents who call wide with ${targetHands}, betting for value (~${Math.round(recommendedSizeFraction * 100)}% pot) is the clearest way to build the pot.`;
       sources = ['calling_stations_upswing', 'passive_tables_upswing'];
     } else if (effectiveStrength === 'strong') {
-      // Top pair strong kicker / overpair
       if (isVeryMultiway && boardDanger) {
         primary = 'check';
         acceptable = ['bet'];
         closeSpot = true;
-        principle = 'Exercise caution with one-pair hands in big multiway pots on scary boards';
-        explanation = `You have ${made.detailedCategory}, but against ${opps} opponents on a dangerous board (${tex.suitPattern}, ${tex.wetness}), one pair is much more vulnerable. Checking for pot control is safe; a small value bet is an alternative.`;
+        principle = 'Exercise caution with one-pair hands in multiway pots on dangerous boards';
+        const dangerTxt = isRiver
+          ? `completed draws and ${describeStrongerPossibleHands(made, tex)}`
+          : `vulnerable to ${describeStrongerPossibleHands(made, tex)} and strong draws`;
+        explanation = `You have ${made.detailedCategory}, but against ${opps} opponents on a coordinated board (${tex.suitPattern}, ${tex.wetness}), one pair is ${dangerTxt}. Checking for pot control is safe; a small value bet is an alternative.`;
         sources = ['multiway_tips_gtowizard', 'ip_two_callers_gtowizard'];
       } else {
         primary = 'bet';
         recommendedSizeFraction = isMultiway ? 0.45 : 0.6;
         acceptable = isMultiway ? ['check'] : [];
-        principle = isMultiway ? 'Size smaller and stay selective when betting one pair multiway' : 'Bet strong top pairs and overpairs for value and protection';
-        explanation = `${made.detailedCategory} is ahead of most hands loose opponents continue with. ${isMultiway ? `Against ${opps} opponents, a smaller protective value bet (~45% pot) charges draws without bloating the pot out of control.` : 'Betting ~60% pot extracts clear value from weaker pairs and draws.'}`;
+        principle = isRiver
+          ? 'Value bet strong top pairs and overpairs on safe rivers'
+          : isMultiway
+            ? 'Size smaller and stay selective when betting one pair multiway'
+            : 'Bet strong top pairs and overpairs for value and protection';
+        explanation = isRiver
+          ? `${made.detailedCategory} is ahead of many worse one-pair hands that calling stations will pay off on the river. Betting ~${Math.round(recommendedSizeFraction * 100)}% pot extracts clear value.`
+          : `${made.detailedCategory} is ahead of most hands loose opponents continue with. ${isMultiway ? `Against ${opps} opponents, a smaller value bet (~45% pot) charges weaker pairs and draws without bloating the pot out of control.` : 'Betting ~60% pot extracts value from weaker pairs and draws.'}`;
         sources = isMultiway ? ['ip_two_callers_gtowizard', 'calling_stations_upswing'] : ['calling_stations_upswing', 'passive_tables_upswing'];
       }
+    } else if (hasPairPlusStrongDraw) {
+      // Section 11 (Hand #35): Pair + Nut Flush Draw (e.g. A6s on 4s 6d Qs)
+      primary = isMultiway ? 'check' : 'bet';
+      acceptable = [primary === 'check' ? 'bet' : 'check'];
+      recommendedSizeFraction = 0.5;
+      principle = 'Combine showdown value and draw equity when holding a pair plus a strong draw';
+      explanation = `You hold ${made.detailedCategory} plus ${drawInfo.draws.join(' + ')} — a much stronger holding than an isolated draw. You already have showdown value, 9 cards to complete your flush, and additional outs to two pair or trips. ${isMultiway ? `Checking in a ${opps + 1}-way pot keeps the pot controlled and realizes equity for free, while betting (~50% pot) is also a good alternative for value, equity, and protection against worse pairs and weaker draws (this is not a pure bluff even when opponents call).` : 'Betting ~50% pot builds value and equity against weaker pairs and draws, while checking is also a solid pot-control alternative.'}`;
+      sources = ['flush_draws_upswing', 'outs_pokerstars', 'multiway_tips_gtowizard'];
     } else if (effectiveStrength === 'medium') {
-      // Top pair weak kicker, second pocket pair, or downgraded strong hand
       if (isRiver && !isMultiway && table.avgWeakPairCall >= 0.55 && !boardDanger) {
         primary = 'bet';
         recommendedSizeFraction = 0.45;
         acceptable = ['check'];
         closeSpot = true;
-        principle = 'Go for thin value heads-up against calling stations';
-        explanation = `Heads-up against a calling station on a safe runout, ${made.detailedCategory} can bet small (~45% pot) for thin value because weaker pairs will still call. Checking back is also a safe pot-control option.`;
+        principle = 'Go for thin river value heads-up against calling stations';
+        explanation = `Heads-up against a calling station on a clean river, ${made.detailedCategory} can bet small (~45% pot) for thin value against worse pairs. Checking back is also a safe pot-control option.`;
         sources = ['calling_stations_upswing'];
       } else {
         primary = 'check';
         acceptable = !isMultiway && !boardDanger ? ['bet'] : [];
         principle = 'Check medium-strength hands for pot control, especially multiway';
-        explanation = `${made.detailedCategory} is a classic pot-control hand${isMultiway ? ` against ${opps} opponents` : ''}. Betting risks getting called mostly by better hands or strong draws while folding out worse. Checking keeps the pot manageable and lets you reach showdown cheaply.`;
+        const strongerTxt = describeStrongerPossibleHands(made, tex);
+        explanation = `${made.detailedCategory} is a classic pot-control hand${isMultiway ? ` against ${opps} opponents` : ''}. Betting risks getting called mainly by ${strongerTxt}${!isRiver ? ' or strong draws' : ''}. Checking keeps the pot manageable and lets you get to showdown cheaply.`;
         sources = ['ip_two_callers_gtowizard', 'multiway_tips_gtowizard', 'passive_tables_upswing'];
       }
-    } else if (!isRiver && drawInfo.cleanOuts >= 9) {
-      // Strong draw (flush draw, combo draw)
+    } else if (!isRiver && drawInfo.cleanOuts >= 8 && drawInfo.flushDrawQuality !== 'weak_one_card') {
       if (!isMultiway && !table.lowFoldEquity) {
         primary = 'bet';
         recommendedSizeFraction = 0.55;
         acceptable = ['check'];
         closeSpot = true;
-        principle = 'Semi-bluff strong draws selectively when fold equity exists';
-        explanation = `With ${drawInfo.draws.join(' + ')} (~${drawInfo.cleanOuts} clean outs), semi-bluffing heads-up can win immediately or build a pot when you hit. Taking a free card by checking is also reasonable.`;
-        sources = ['outs_pokerstars', 'multiway_tips_gtowizard'];
+        principle = 'Bet strong draws selectively when fold equity or equity advantage exists';
+        explanation = `With ${drawInfo.draws.join(' + ')} (${drawInfo.totalOuts} theoretical outs), betting heads-up can win immediately or build a pot when you hit. Checking for a free card is also a good alternative.`;
+        sources = ['flush_draws_upswing', 'outs_pokerstars'];
       } else {
         primary = 'check';
-        acceptable = drawInfo.hasComboDraw ? ['bet'] : [];
-        principle = 'Take the free card with draws against calling stations and multiway fields';
-        explanation = `You have ${drawInfo.draws.join(' + ')} (~${drawInfo.cleanOuts} clean outs). Because loose-passive opponents rarely fold${isMultiway ? ` and ${opps} players are still in` : ''}, semi-bluffing has low fold equity. Checking realizes your equity for free!`;
-        sources = ['calling_stations_upswing', 'multiway_tips_gtowizard', 'outs_pokerstars'];
+        acceptable = drawInfo.hasStrongComboDraw || drawInfo.hasNutFlushDraw ? ['bet'] : [];
+        principle = 'Take the free card with isolated draws in multiway loose-passive pots';
+        explanation = `You have ${drawInfo.draws.join(' + ')} (${drawInfo.totalOuts} outs). Because loose-passive opponents rarely fold${isMultiway ? ` and ${opps} opponents remain` : ''}, checking realizes your draw equity for free.${drawInfo.hasNutFlushDraw || drawInfo.hasStrongComboDraw ? ' Betting is still a reasonable alternative to build the pot for when you hit the nuts.' : ''}`;
+        sources = ['calling_stations_upswing', 'flush_draws_upswing', 'outs_pokerstars'];
       }
     } else {
-      // Marginal / weak hand or small draw when checked to
       primary = 'check';
       if (!isMultiway && !table.isLoosePassiveTable && snapshot.heroWasPreflopAggressor && tex.wetness === 'dry' && snapshot.street === 'flop') {
         acceptable = ['bet'];
       }
       principle = isMultiway || table.isLoosePassiveTable
         ? 'Avoid bluffing loose-passive opponents and multiway pots'
-        : 'Check weak hands and avoid turning marginal pairs into bluffs';
-      explanation = `${made.boardOnlyNote ? `${made.boardOnlyNote} ` : ''}With ${made.detailedCategory}${drawInfo.draws.length ? ` (${drawInfo.draws.join(', ')})` : ''} against ${opps} opponent${opps > 1 ? 's' : ''}, checking is best. Bluffing into passive home-game players who hate folding is one of the fastest ways to leak chips.`;
+        : 'Check weak hands and avoid turning marginal holdings into bluffs';
+      const riverMissNote = isRiver ? ' With no cards left to come, betting here is a pure bluff into players who hate folding.' : '';
+      explanation = `${made.boardOnlyNote ? `${made.boardOnlyNote} ` : ''}With ${made.detailedCategory}${!isRiver && drawInfo.draws.length ? ` (${drawInfo.draws.join(', ')})` : ''} against ${opps} opponent${opps > 1 ? 's' : ''}, checking is best.${riverMissNote} Bluffing into passive home-game players who call down with any pair is one of the fastest ways to leak money.`;
       sources = ['calling_stations_upswing', 'passive_tables_upswing', 'multiway_tips_gtowizard'];
     }
   }
 
   // --- BRANCH B: FACING A BET OR RAISE (Fold, Call, or Raise) ---
   else {
-    const drawNextPct = Math.round(drawInfo.cleanNextCardProb * 1000) / 10;
-    const drawRiverPct = Math.round(drawInfo.cleanByRiverProb * 1000) / 10;
+    const rawNextPct = Math.round(drawInfo.nextCardProb * 1000) / 10;
+    const rawRiverPct = Math.round(drawInfo.byRiverProb * 1000) / 10;
+    const cleanNextPct = Math.round(drawInfo.cleanNextCardProb * 1000) / 10;
     const neededPct = potOdds.requiredEquityPct;
-    const deepImplied = snapshot.spr >= 3 && (drawInfo.hasNutFlushDraw || drawInfo.hasOESD || drawInfo.hasComboDraw);
-    const drawHasDirectOdds = !isRiver && drawInfo.cleanOuts >= 4 && drawNextPct >= neededPct - 1.5;
+    const isWeakMonotoneDraw = !isRiver && drawInfo.flushDrawQuality === 'weak_one_card';
+    const deepImplied = snapshot.spr >= 3 && (drawInfo.hasNutFlushDraw || drawInfo.hasOESD || drawInfo.hasStrongComboDraw);
+
+    const drawHasDirectOdds = !isRiver && !isWeakMonotoneDraw && drawInfo.cleanOuts >= 4 && cleanNextPct >= neededPct - 1.5;
     const drawHasImpliedOdds =
       !isRiver &&
+      !isWeakMonotoneDraw &&
       drawInfo.cleanOuts >= 7 &&
       deepImplied &&
-      drawNextPct >= neededPct - 8 &&
+      cleanNextPct >= neededPct - 8 &&
       betPctOfPot <= 0.85 &&
       !facingRaisePostflop;
 
-    // 1. Monster hands -> raise for value (unless board heavily downgrades or raise not legal)
+    // 1. Monster hands -> raise for value
     if (effectiveStrength === 'monster') {
       if (snapshot.legalActions?.canRaise && !boardDanger) {
         primary = 'raise';
         acceptable = ['call'];
         principle = 'Raise monster hands for value against loose callers';
-        explanation = `${made.detailedCategory} is a powerhouse here. Raising builds the pot for maximum value against loose-passive opponents who will often call with top pair, two pair, or draws. Calling is a lower-variance alternative on dry boards.`;
+        const calledBy = isRiver
+          ? 'top pair, two pair, or worse made hands'
+          : 'top pair, two pair, or drawing hands';
+        explanation = `${made.detailedCategory} is a powerhouse facing ${betDescriptor}. Raising extracts maximum value from loose-passive opponents who will often call with ${calledBy}. Calling is a lower-variance alternative.`;
         sources = ['calling_stations_upswing', 'passive_tables_upswing'];
       } else {
         primary = 'call';
         acceptable = snapshot.legalActions?.canRaise ? ['raise'] : [];
         principle = 'Continue with very strong hands while respecting board texture';
-        explanation = `With ${made.detailedCategory}, calling keeps weaker hands and draws in the pot.`;
+        explanation = `With ${made.detailedCategory} facing ${betDescriptor}, calling keeps weaker hands in the pot while managing risk against ${describeStrongerPossibleHands(made, tex)}.`;
         sources = ['passive_tables_upswing'];
       }
     }
     // 2. Strong hands (two pair, trips, overpair, strong top pair)
     else if (effectiveStrength === 'strong') {
       if (facingRaisePostflop && aggIsPassive && made.category <= 1) {
-        // Classic calling-station / passive player wake-up alarm!
         primary = betPctOfPot > 0.8 ? 'fold' : 'call';
-        acceptable = primary === 'fold' ? ['call'] : ['fold'];
+        acceptable = [primary === 'fold' ? 'call' : 'fold'];
         closeSpot = true;
         principle = 'Respect sudden raises from passive opponents';
-        explanation = `You have ${made.detailedCategory}, which is normally strong—but a passive player (${aggOpp?.name || 'your opponent'}) raising postflop rarely bluffs. Their range is heavily weighted toward two pair, sets, or straights. Do not stack off lightly with one pair.`;
+        explanation = `You have ${made.detailedCategory}, which is normally strong—but a passive player (${aggOpp?.name || 'your opponent'}) making ${betDescriptor} rarely bluffs. Their range skews heavily toward ${describeStrongerPossibleHands(made, tex)}. Do not stack off lightly with one pair.`;
         sources = ['calling_stations_upswing', 'passive_tables_upswing'];
       } else if (made.category >= 2 && !boardDanger && !facingRaisePostflop && snapshot.legalActions?.canRaise && betPctOfPot <= 0.75) {
         primary = 'raise';
         acceptable = ['call'];
-        principle = 'Raise strong two-pair+ hands for value and protection on wet boards';
-        explanation = `With ${made.detailedCategory} facing a bet, raising extracts value from top pairs and charges draws. Calling to keep the pot controlled is also reasonable, especially if the board is scary or the bettor is very tight.`;
+        principle = isRiver ? 'Raise strong two-pair+ hands for river value' : 'Raise strong two-pair+ hands for value and protection';
+        explanation = `With ${made.detailedCategory} facing ${betDescriptor}, raising extracts extra value${isRiver ? ' from worse made hands' : ' from top pairs and draws'}. Calling is also a reasonable alternative if the bettor is very tight or the board is coordinated.`;
         sources = ['calling_stations_upswing', 'passive_tables_upswing'];
       } else {
         primary = 'call';
         if (made.category >= 2 && snapshot.legalActions?.canRaise && !boardDanger) acceptable = ['raise'];
         principle = 'Call with strong one-pair hands rather than over-raising into stronger ranges';
-        explanation = `${made.detailedCategory} is strong enough to continue against a ${Math.round(betPctOfPot * 100)}% pot bet, while calling keeps bluffs and weaker value bets in your opponent’s range.`;
+        explanation = `${made.detailedCategory} is strong enough to continue against ${betDescriptor}, while calling keeps weaker value bets and missed hands in your opponent’s range.`;
         sources = ['passive_tables_upswing', 'multiway_tips_gtowizard'];
       }
     }
-    // 3. Medium hands (top pair weak kicker, second pocket pair, downgraded strong hands)
+    // 3. Pair + Strong Draw facing a bet (Section 11)
+    else if (hasPairPlusStrongDraw && !facingRaisePostflop && betPctOfPot <= 1.05) {
+      primary = 'call';
+      acceptable = snapshot.legalActions?.canRaise && !isMultiway ? ['raise'] : betPctOfPot >= 0.85 ? ['fold'] : [];
+      principle = 'Continue with pair-plus-draw holdings that have both showdown value and nut outs';
+      explanation = `Facing ${betDescriptor} (${potOdds.ratioLabel}, needing ${neededPct}% immediate equity), ${made.detailedCategory} plus ${drawInfo.draws.join(' + ')} gives you both live showdown value and strong improvement outs (flush, two pair, or trips). Calling is clearly stronger here than with an isolated draw.`;
+      sources = ['flush_draws_upswing', 'pot_odds_pokerstars', 'outs_pokerstars'];
+    }
+    // 4. Medium hands (top pair weak kicker, low flush on 4-flush board, downgraded two pair)
     else if (effectiveStrength === 'medium') {
+      const strongerHandsTxt = describeStrongerPossibleHands(made, tex);
       const scarySpot =
         facingRaisePostflop ||
         (aggIsPassive && betPctOfPot >= 0.75) ||
@@ -857,59 +1085,64 @@ function evaluatePostflopDecision(snapshot, rangeEquity) {
       if (scarySpot) {
         primary = 'fold';
         acceptable = betPctOfPot <= 0.75 && !facingRaisePostflop ? ['call'] : [];
-        principle = 'Release vulnerable one-pair hands facing heavy multiway or passive aggression';
-        explanation = `${made.detailedCategory} looks decent in isolation, but facing a ${Math.round(betPctOfPot * 100)}% pot bet${callersOfBet ? ` with ${callersOfBet} caller(s) already in` : ''}${aggIsPassive ? ' from a passive opponent' : ''}, you are frequently outkicked or behind two pair+. Folding saves chips.`;
+        principle = made.category === 5
+          ? 'Reevaluate low flushes on four-flush boards against heavy aggression'
+          : 'Release vulnerable hands facing heavy multiway or passive aggression';
+        explanation = `${made.detailedCategory} looks strong at first glance, but facing ${betDescriptor}${callersOfBet ? ` with ${callersOfBet} caller${callersOfBet > 1 ? 's' : ''} already in` : ''}${aggIsPassive ? ' from a passive opponent' : ''}, you are frequently up against ${strongerHandsTxt}. Folding preserves chips${acceptable.includes('call') ? ', though calling is a reasonable alternative against smaller sizing' : ''}.`;
         sources = ['multiway_tips_gtowizard', 'passive_tables_upswing'];
       } else {
         primary = 'call';
         acceptable = betPctOfPot >= 0.55 || isMultiway ? ['fold'] : [];
         closeSpot = betPctOfPot >= 0.55;
-        principle = 'Call reasonable bets with medium-strength hands, but avoid raising';
-        explanation = `Facing a manageable ${Math.round(betPctOfPot * 100)}% pot bet (needing ${neededPct}% equity), calling with ${made.detailedCategory} is reasonable to protect your showdown value without inflating the pot.`;
+        principle = 'Call manageable bets with medium-strength hands rather than raising';
+        explanation = `Facing ${betDescriptor} (${potOdds.ratioLabel}, needing ${neededPct}% equity), calling with ${made.detailedCategory} is reasonable to realize your showdown value while keeping ${strongerHandsTxt} from building a massive pot.`;
         sources = ['pot_odds_pokerstars', 'passive_tables_upswing'];
       }
     }
-    // 4. Drawing hands (non-river)
-    else if (!isRiver && drawInfo.totalOuts >= 4 && (drawHasDirectOdds || drawHasImpliedOdds || drawInfo.hasComboDraw)) {
+    // 5. Monotone Weak One-Card Flush Draw (+ optional gutshot) (Section 10 — Hand #4!)
+    else if (isWeakMonotoneDraw) {
+      primary = 'fold';
+      marginalActions = !facingRaisePostflop && betPctOfPot <= 0.75 ? ['call'] : [];
+      principle = 'Distinguish theoretical draw outs from clean winning outs on monotone boards';
+      explanation = `You have ${drawInfo.draws.join(' + ')} (${drawInfo.totalOuts} unique theoretical cards, ~${rawNextPct}% on the next card), facing ${betDescriptor}${callersOfBet ? ` plus ${callersOfBet} caller${callersOfBet > 1 ? 's' : ''}` : ''} (${potOdds.ratioLabel}, requiring ${neededPct}% immediate equity). However, on a three-flush board with only one low flush card, many of those cards are NOT reliable winning outs: an opponent may already hold a made flush, any higher single card in that suit beats your flush, and straight outs lose to existing flushes (and can be dominated by higher straights). Folding is strongly defensible here, while calling is marginal at best given multiway domination risk and future betting obligations.`;
+      sources = ['flush_draws_upswing', 'outs_pokerstars', 'pot_odds_pokerstars'];
+    }
+    // 6. Clean Drawing Hands (non-river)
+    else if (!isRiver && drawInfo.totalOuts >= 4 && (drawHasDirectOdds || drawHasImpliedOdds || drawInfo.hasStrongComboDraw)) {
       primary = 'call';
-      if (drawInfo.hasComboDraw && snapshot.legalActions?.canRaise && !isMultiway && !table.lowFoldEquity) {
+      if (drawInfo.hasStrongComboDraw && snapshot.legalActions?.canRaise && !isMultiway && !table.lowFoldEquity) {
         acceptable = ['raise'];
       } else if (!drawHasDirectOdds) {
         acceptable = ['fold'];
       }
-      principle = 'Call draws when clean outs + pot odds (and implied odds) justify the price';
-      const dirtyNote =
-        drawInfo.dirtyOuts > 0
-          ? ` Note that ${drawInfo.dirtyOuts} of your ${drawInfo.totalOuts} raw outs may be dirty (${drawInfo.dirtyOutCards[0]?.reason}), leaving ~${drawInfo.cleanOuts} clean outs.`
-          : '';
+      principle = 'Call draws when clean outs, pot odds, and implied odds justify the price';
+      const cautionText = drawInfo.drawCautions.length ? ` Caution: ${drawInfo.drawCautions.join(' ')}` : '';
       const ruleNote =
         snapshot.street === 'flop'
-          ? ` Your next-card hit chance is ~${drawNextPct}% (by-river ~${drawRiverPct}% if you see both cards; the Rule of 4 gives ~${Math.round(drawInfo.ruleOf4Or2Approx * 100)}% as an approximation, though calling the flop does NOT guarantee a free river).`
-          : ` Your river hit chance is ~${drawNextPct}% (Rule of 2 approximation: ~${Math.round(drawInfo.ruleOf4Or2Approx * 100)}%).`;
-      explanation = `With ${drawInfo.draws.join(' + ')}, calling costs ${formatMoney(snapshot.toCall)} to win a final pot of ${formatMoney(potOdds.finalPot)} (${potOdds.ratioLabel}, requiring ${neededPct}% equity).${dirtyNote}${ruleNote}${!drawHasDirectOdds && drawHasImpliedOdds ? ' While direct next-card odds fall slightly short, deep stacks and loose opponents who pay off completed draws provide implied odds to justify calling.' : ''}`;
-      sources = ['pot_odds_pokerstars', 'outs_pokerstars'];
+          ? ` Next-card completion is ~${cleanNextPct}% using ${drawInfo.cleanOuts} clean out${drawInfo.cleanOuts === 1 ? '' : 's'} out of ${drawInfo.totalOuts} total (~${rawRiverPct}% by the river if both cards are seen; Rule of 4 gives ~${Math.round(drawInfo.ruleOf4Or2Approx * 100)}% as an approximation, though calling the flop does NOT guarantee a free river).`
+          : ` River hit chance is ~${cleanNextPct}% (${drawInfo.cleanOuts} clean of ${drawInfo.totalOuts} total outs; Rule of 2 ≈ ${Math.round(drawInfo.ruleOf4Or2Approx * 100)}%).`;
+      explanation = `With ${drawInfo.draws.join(' + ')}, calling ${formatMoney(snapshot.toCall)} into a final pot of ${formatMoney(potOdds.finalPot)} gives ${potOdds.ratioLabel} (requiring ${neededPct}% immediate equity).${ruleNote}${cautionText}${!drawHasDirectOdds && drawHasImpliedOdds ? ' While immediate next-card odds fall slightly short, deep stacks and loose opponents who pay off completed draws provide implied odds—though folding is also a reasonable conservative alternative.' : ''}`;
+      sources = ['pot_odds_pokerstars', 'outs_pokerstars', 'flush_draws_upswing'];
     }
-    // 5. Marginal / weak hands & insufficient draws -> Fold!
+    // 7. Weak / Marginal Hands & Insufficient Draws -> Fold
     else {
       primary = 'fold';
-      if (made.subType === 'middle_pair' && !isMultiway && betPctOfPot <= 0.35 && !aggIsPassive) {
+      if (made.subType === 'second_pair' && !isMultiway && betPctOfPot <= 0.35 && !aggIsPassive) {
         acceptable = ['call'];
         closeSpot = true;
       }
 
       if (!isRiver && drawInfo.totalOuts >= 4) {
-        principle = 'Fold draws when the bet price beats your clean-out odds';
-        const dirtyNote =
-          drawInfo.dirtyOuts > 0
-            ? ` Even worse, ${drawInfo.dirtyOuts} of your ${drawInfo.totalOuts} outs are dirty (${drawInfo.dirtyOutCards[0]?.reason}), leaving ~${drawInfo.cleanOuts} clean outs.`
-            : '';
-        explanation = `Calling ${formatMoney(snapshot.toCall)} into a final pot of ${formatMoney(potOdds.finalPot)} requires ${neededPct}% equity, but your ${drawInfo.draws.join(' + ')} only completes on the next card ~${drawNextPct}% of the time.${dirtyNote} Chasing draws at bad prices is a major long-term leak—even on the hands where you happen to get lucky.`;
-        sources = ['pot_odds_pokerstars', 'outs_pokerstars'];
+        principle = 'Fold draws when the bet price and dirty outs outweigh your winning chances';
+        const cautionText = drawInfo.drawCautions.length ? ` ${drawInfo.drawCautions.join(' ')}` : '';
+        explanation = `Facing ${betDescriptor} (${potOdds.ratioLabel}, requiring ${neededPct}% immediate equity), your ${drawInfo.draws.join(' + ')} has ${drawInfo.totalOuts} theoretical outs (${drawInfo.cleanOuts} clean, ~${cleanNextPct}% clean next-card probability).${cautionText} Chasing draws without the right price or strong implied odds is a long-term leak—even on hands where you happen to hit.`;
+        sources = ['pot_odds_pokerstars', 'outs_pokerstars', 'flush_draws_upswing'];
       } else {
-        principle = 'Fold weak pairs and missed hands when facing aggression';
-        const multiwayNote = callersOfBet > 0 ? ` and ${callersOfBet} other player${callersOfBet > 1 ? 's' : ''} already called` : '';
+        principle = isRiver ? 'Fold weak bluff-catchers against value-heavy river bets' : 'Fold weak pairs and missed hands when facing aggression';
+        const multiwayNote = callersOfBet > 0 ? ` with ${callersOfBet} other player${callersOfBet > 1 ? 's' : ''} already calling` : '';
         const boardNote = made.boardOnlyNote ? ` ${made.boardOnlyNote}` : '';
-        explanation = `You hold ${made.detailedCategory} facing a ${Math.round(betPctOfPot * 100)}% pot bet${multiwayNote}.${boardNote} ${tex.turnOrRiverChanges.length ? `The latest board card also changed the texture (${tex.turnOrRiverChanges.join('; ')}). ` : ''}Continuing with weak one-pair or high-card hands against bets is one of the costliest beginner leaks—folding is clearly best.`;
+        const changeNote = tex.turnOrRiverChanges.length ? ` The latest card changed the board (${tex.turnOrRiverChanges.join('; ')}).` : '';
+        explanation = `You hold ${made.detailedCategory} facing ${betDescriptor}${multiwayNote}.${boardNote}${changeNote} Against loose-passive opponents who rarely bluff, you are far too often behind ${describeStrongerPossibleHands(made, tex)}. Folding cleanly saves money.`;
         sources = ['passive_tables_upswing', 'multiway_tips_gtowizard', 'quick_tips_upswing'];
       }
     }
@@ -925,6 +1158,8 @@ function evaluatePostflopDecision(snapshot, rangeEquity) {
     assessment = 'good';
   } else if (acceptable.includes(chosen)) {
     assessment = closeSpot ? 'uncertain' : 'reasonable';
+  } else if (marginalActions.includes(chosen)) {
+    assessment = 'marginal';
   } else {
     if (chosen === 'call' && primary === 'fold') {
       const isDrawSpot = !isRiver && drawInfo.totalOuts >= 4;
@@ -966,14 +1201,22 @@ function evaluatePostflopDecision(snapshot, rangeEquity) {
 
   let tail = '';
   if (assessment === 'good') {
-    tail = `Your ${chosenLabel.toLowerCase()} was well played.`;
+    tail = `Your ${chosenLabel.toLowerCase()} is the preferred line here.`;
   } else if (assessment === 'reasonable' || assessment === 'uncertain') {
-    tail = `Your ${chosenLabel.toLowerCase()} is a reasonable alternative, though ${recLabel.toLowerCase()} is the primary line.`;
+    tail = `Your ${chosenLabel.toLowerCase()} is a good alternative alongside ${recLabel.toLowerCase()}.`;
+  } else if (assessment === 'marginal') {
+    tail = `Your ${chosenLabel.toLowerCase()} is playable but marginal compared to ${recLabel.toLowerCase()}.`;
   } else if (chosen === 'fold' && !facingBet) {
     tail = 'Never fold when you can check for free!';
   } else {
     tail = `Here, ${recLabel.toLowerCase()} is preferable to ${chosenLabel.toLowerCase()}.`;
   }
+
+  const situationBetLabel = !facingBet
+    ? 'Checked to you'
+    : facingRaisePostflop
+      ? `Facing raise to ${formatMoney(snapshot.currentBet)}`
+      : `Facing ${Math.round(originalBetPct)}% pot bet`;
 
   return {
     decisionIndex: snapshot.decisionIndex,
@@ -989,28 +1232,33 @@ function evaluatePostflopDecision(snapshot, rangeEquity) {
     recommendedLabel: recLabel,
     acceptableActions: acceptable,
     acceptableLabels: altLabels,
+    marginalActions,
+    marginalLabels: (marginalActions || []).map((a) => formatPostflopRec(a, recommendedSizeFraction, snapshot.pot)),
     assessment,
     assessmentMeta: ASSESSMENT_META[assessment],
     mistakeTags,
     principle,
     explanation: `${explanation} ${tail}`.trim(),
-    situationLabel: `${capitalize(snapshot.street)} · ${facingBet ? `Facing ${Math.round(betPctOfPot * 100)}% pot bet` : 'Checked to you'} (${opps} opp${opps > 1 ? 's' : ''})`,
+    situationLabel: `${capitalize(snapshot.street)} · ${situationBetLabel} (${opps} opp${opps > 1 ? 's' : ''})`,
     madeHand: made.detailedCategory,
     madeHandLabel: made.label,
     boardOnlyNote: made.boardOnlyNote,
-    draws: drawInfo.draws,
+    draws: isRiver ? [] : drawInfo.draws,
     boardTexture: tex,
     stats: {
-      potOdds,
+      potOdds: facingBet ? potOdds : null,
+      originalBetPct: facingBet ? originalBetPct : 0,
+      potBeforeOriginalBet: facingBet ? potBeforeBet : snapshot.pot,
       spr: snapshot.spr,
       effectiveStack: snapshot.effectiveStack,
-      outs: drawInfo.totalOuts,
-      cleanOuts: drawInfo.cleanOuts,
-      dirtyOuts: drawInfo.dirtyOuts,
-      dirtyOutNotes: drawInfo.dirtyOutCards.slice(0, 4).map((d) => `${d.card.label}: ${d.reason}`),
-      nextCardProbPct: Number((drawInfo.cleanNextCardProb * 100).toFixed(1)),
-      byRiverProbPct: Number((drawInfo.cleanByRiverProb * 100).toFixed(1)),
-      ruleOf4Or2Pct: Number((drawInfo.ruleOf4Or2Approx * 100).toFixed(1)),
+      outs: isRiver ? 0 : drawInfo.totalOuts,
+      cleanOuts: isRiver ? 0 : drawInfo.cleanOuts,
+      dirtyOuts: isRiver ? 0 : drawInfo.dirtyOuts,
+      dirtyOutNotes: isRiver ? [] : drawInfo.drawCautions,
+      nextCardProbPct: isRiver ? 0 : Number((drawInfo.cleanNextCardProb * 100).toFixed(1)),
+      rawNextCardProbPct: isRiver ? 0 : Number((drawInfo.nextCardProb * 100).toFixed(1)),
+      byRiverProbPct: isRiver ? 0 : Number((drawInfo.cleanByRiverProb * 100).toFixed(1)),
+      ruleOf4Or2Pct: isRiver ? 0 : Number((drawInfo.ruleOf4Or2Approx * 100).toFixed(1)),
       rangeEquity
     },
     sources: getSources(sources),

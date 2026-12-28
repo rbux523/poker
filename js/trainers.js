@@ -148,7 +148,11 @@ export function generatePreflopDrillScenario(opponents = TABLE_PRESETS.casual_ho
       smallBlind: sb,
       effectiveStack: stack,
       spr: Number((stack / pot).toFixed(2)),
+      playersInHandCount: Math.max(2, 1 + limpersBefore + (raisesBefore > 0 ? 1 : 0) + playersLeftToAct.length),
       activeOpponentCount: Math.max(1, limpersBefore + (raisesBefore > 0 ? 1 : 0) + playersLeftToAct.length),
+      opponentsAllInCount: 0,
+      opponentsAbleToActCount: Math.max(1, limpersBefore + (raisesBefore > 0 ? 1 : 0) + playersLeftToAct.length),
+      playersYetToActCount: playersLeftToAct.length,
       isInPosition: heroPos === 'BTN',
       isOutOfPosition: heroPos === 'SB' || heroPos === 'BB',
       limpersBefore,
@@ -626,7 +630,14 @@ export function buildCuratedScenario(spec, opponents = TABLE_PRESETS.casual_home
   const selectedOpps = opponents.slice(0, Math.min(opponents.length, activeOpps));
 
   const streetActions = [];
+  let potBeforeOriginalBet = null;
+  let originalBetSize = 0;
+  let originalBetPctOfPot = 0;
   if (spec.street !== 'preflop' && toCall > 0) {
+    const callersBefore = spec.callersBefore || 0;
+    potBeforeOriginalBet = Math.max(1, pot - toCall * (1 + callersBefore));
+    originalBetSize = toCall;
+    originalBetPctOfPot = Number(((originalBetSize / potBeforeOriginalBet) * 100).toFixed(1));
     streetActions.push({
       street: spec.street,
       seat: 1,
@@ -634,9 +645,10 @@ export function buildCuratedScenario(spec, opponents = TABLE_PRESETS.casual_home
       position: 'HJ',
       type: 'bet',
       amount: toCall,
-      toAmount: toCall
+      toAmount: toCall,
+      potBefore: potBeforeOriginalBet
     });
-    for (let i = 0; i < (spec.callersBefore || 0); i++) {
+    for (let i = 0; i < callersBefore; i++) {
       streetActions.push({
         street: spec.street,
         seat: i + 2,
@@ -644,7 +656,8 @@ export function buildCuratedScenario(spec, opponents = TABLE_PRESETS.casual_home
         position: 'CO',
         type: 'call',
         amount: toCall,
-        toAmount: toCall
+        toAmount: toCall,
+        potBefore: potBeforeOriginalBet + toCall * (1 + i)
       });
     }
   } else if (spec.street === 'preflop' && spec.raisesBefore > 0) {
@@ -659,14 +672,12 @@ export function buildCuratedScenario(spec, opponents = TABLE_PRESETS.casual_home
     });
   }
 
-  const playersLeftToAct =
-    spec.street === 'preflop'
-      ? spec.heroPosition === 'BTN'
-        ? opponents.slice(0, 2).map((o, i) => ({ seat: i + 1, name: o.name, position: i === 0 ? 'SB' : 'BB', stack: heroStack, archetype: o.archetype, profile: { ...o.profile } }))
-        : spec.heroPosition === 'UTG'
-          ? opponents.map((o, i) => ({ seat: i + 1, name: o.name, position: POSITIONS_6[Math.min(5, i + 1)], stack: heroStack, archetype: o.archetype, profile: { ...o.profile } }))
-          : opponents.slice(0, 3).map((o, i) => ({ seat: i + 1, name: o.name, position: POSITIONS_6[Math.min(5, i + 3)], stack: heroStack, archetype: o.archetype, profile: { ...o.profile } }))
-      : [];
+  const posIdx = POSITIONS_6.indexOf(spec.heroPosition);
+  const behindPositions = spec.street === 'preflop' && posIdx >= 0 ? POSITIONS_6.slice(posIdx + 1) : [];
+  const playersLeftToAct = behindPositions.map((pos, i) => {
+    const o = opponents[i % opponents.length];
+    return { seat: i + 1, name: o.name, position: pos, stack: heroStack, archetype: o.archetype, profile: { ...o.profile } };
+  });
 
   const legalActions = {
     canAct: true,
@@ -705,7 +716,19 @@ export function buildCuratedScenario(spec, opponents = TABLE_PRESETS.casual_home
       smallBlind: sb,
       effectiveStack: heroStack,
       spr: pot > 0 ? Number((heroStack / pot).toFixed(2)) : 0,
+      playersInHandCount: activeOpps + 1,
       activeOpponentCount: activeOpps,
+      opponentsAllInCount: 0,
+      opponentsAbleToActCount: activeOpps,
+      playersYetToActCount: playersLeftToAct.length,
+      potBeforeOriginalBet,
+      originalBetSize,
+      originalBetPctOfPot,
+      potBeforeLastAgg: potBeforeOriginalBet,
+      lastAggAmount: originalBetSize,
+      lastAggPctOfPot: originalBetPctOfPot,
+      streetAggressorCount: spec.street !== 'preflop' && toCall > 0 ? 1 : 0,
+      streetCallersAfterLastAgg: spec.callersBefore || 0,
       isInPosition: spec.heroPosition === 'BTN' || spec.heroPosition === 'CO',
       isOutOfPosition: spec.heroPosition === 'SB' || spec.heroPosition === 'BB',
       limpersBefore: spec.limpersBefore || 0,
