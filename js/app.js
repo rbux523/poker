@@ -363,6 +363,7 @@ class PokerTrainerApp {
       btnWatchRunout: document.getElementById('btn-watch-runout'),
       btnSkipReview: document.getElementById('btn-skip-review'),
       handEndedBar: document.getElementById('hand-ended-bar'),
+      btnRevealTableCards: document.getElementById('btn-reveal-table-cards'),
       btnOpenReview: document.getElementById('btn-open-review'),
       btnDealNext: document.getElementById('btn-deal-next'),
 
@@ -436,6 +437,15 @@ class PokerTrainerApp {
       this.scheduleNextTurn();
     });
     this.el.btnSkipReview.addEventListener('click', () => this.fastForwardAfterFold());
+    this.el.btnRevealTableCards.addEventListener('click', () => {
+      if (!this.tableState?.handComplete) return;
+      this.postFoldRevealOpponents = !this.postFoldRevealOpponents;
+      this.renderFullTable();
+      if (!this.el.reviewOverlay.classList.contains('hidden')) {
+        this.renderPostHandReview();
+      }
+      this.persistActiveGame();
+    });
     this.el.btnOpenReview.addEventListener('click', () => {
       this.el.reviewOverlay.classList.remove('hidden');
       this.persistActiveGame();
@@ -663,6 +673,11 @@ class PokerTrainerApp {
       this.el.betSizingRow.classList.add('hidden');
       this.el.postFoldControls.classList.add('hidden');
       this.el.handEndedBar.classList.remove('hidden');
+      if (this.el.btnRevealTableCards) {
+        this.el.btnRevealTableCards.textContent = this.postFoldRevealOpponents
+          ? 'Hide Folded Cards'
+          : 'Show Opponents’ Cards';
+      }
       return;
     }
 
@@ -938,15 +953,19 @@ class PokerTrainerApp {
     let extraFoldTools = '';
     let processReminder = '';
 
+    const fullBoard = this.postFoldRunoutBoard || (st.board.length === 5 ? st.board : null);
+    const hasHiddenOpponents = st.players.some(
+      (p) => !p.isHuman && p.holeCards.length === 2 && (p.folded || !st.showdown || st.showdown.uncontested)
+    );
+    if (!fullBoard || (hasHiddenOpponents && !this.postFoldRevealOpponents)) {
+      extraFoldTools = `
+        <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:6px;">
+          ${!fullBoard ? '<button class="icon-btn" id="btn-runout-board">Reveal Remaining Board Runout</button>' : ''}
+          ${hasHiddenOpponents && !this.postFoldRevealOpponents ? '<button class="icon-btn" id="btn-reveal-opps">Show Opponents’ Cards</button>' : ''}
+        </div>`;
+    }
+
     if (st.heroFolded) {
-      const fullBoard = this.postFoldRunoutBoard || (st.board.length === 5 ? st.board : null);
-      if (!fullBoard || !this.postFoldRevealOpponents) {
-        extraFoldTools = `
-          <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:6px;">
-            ${!fullBoard ? '<button class="icon-btn" id="btn-runout-board">Reveal Remaining Board Runout</button>' : ''}
-            ${!this.postFoldRevealOpponents ? '<button class="icon-btn" id="btn-reveal-opps">Show Opponents’ Cards</button>' : ''}
-          </div>`;
-      }
       if (fullBoard) {
         const hypothetical = evaluateBestHand([...hero.holeCards, ...fullBoard]);
         processReminder = `
