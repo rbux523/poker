@@ -1,0 +1,470 @@
+/**
+ * Simulated opponent profiles, table presets, and leak-free probabilistic bot AI.
+ * Bots ONLY receive public table state + their own private cards.
+ * They NEVER inspect other players' hole cards or undealt future cards.
+ */
+
+import { randomFloat } from './deck.js';
+import { classifyMadeHand, analyzeDraws, analyzeBoardTexture } from './evaluator.js';
+import { calculatePotOdds, scoreStartingHand } from './equity.js';
+
+export const TRAIT_METADATA = [
+  { key: 'vpip', label: 'VPIP (Hands Played)', min: 0.12, max: 0.80, step: 0.02 },
+  { key: 'pfr', label: 'Preflop Raise Freq', min: 0.03, max: 0.40, step: 0.01 },
+  { key: 'limpFreq', label: 'Limp Frequency', min: 0.0, max: 0.65, step: 0.02 },
+  { key: 'callRaiseFreq', label: 'Call Raises Freq', min: 0.15, max: 0.90, step: 0.02 },
+  { key: 'postflopAggression', label: 'Postflop Aggression', min: 0.10, max: 0.85, step: 0.02 },
+  { key: 'bluffFreq', label: 'Bluff Frequency', min: 0.02, max: 0.45, step: 0.01 },
+  { key: 'drawChase', label: 'Draw Chasing', min: 0.20, max: 0.95, step: 0.02 },
+  { key: 'weakPairCall', label: 'Call Weak Pairs', min: 0.15, max: 0.95, step: 0.02 },
+  { key: 'betSizeSensitivity', label: 'Bet-Size Sensitivity', min: 0.10, max: 0.90, step: 0.02 },
+  { key: 'positionalAwareness', label: 'Positional Awareness', min: 0.05, max: 0.95, step: 0.02 }
+];
+
+export const DEFAULT_HOME_GAME_OPPONENTS = [
+  {
+    id: 'opp-1',
+    name: 'Marcus',
+    archetype: 'Loose-Passive Rec',
+    description: 'Limps frequently, calls raises wide, plays straightforward postflop.',
+    profile: {
+      vpip: 0.48,
+      pfr: 0.09,
+      limpFreq: 0.36,
+      callRaiseFreq: 0.64,
+      postflopAggression: 0.24,
+      bluffFreq: 0.08,
+      drawChase: 0.68,
+      weakPairCall: 0.64,
+      betSizeSensitivity: 0.38,
+      positionalAwareness: 0.25
+    }
+  },
+  {
+    id: 'opp-2',
+    name: 'Devon',
+    archetype: 'Calling Station',
+    description: 'Rarely folds preflop or postflop; calls down with weak pairs and draws.',
+    profile: {
+      vpip: 0.64,
+      pfr: 0.06,
+      limpFreq: 0.48,
+      callRaiseFreq: 0.82,
+      postflopAggression: 0.16,
+      bluffFreq: 0.04,
+      drawChase: 0.86,
+      weakPairCall: 0.88,
+      betSizeSensitivity: 0.18,
+      positionalAwareness: 0.15
+    }
+  },
+  {
+    id: 'opp-3',
+    name: 'Tessa',
+    archetype: 'Loose Occasional Bluffer',
+    description: 'Plays lots of hands and takes occasional stabs when checked to.',
+    profile: {
+      vpip: 0.46,
+      pfr: 0.15,
+      limpFreq: 0.28,
+      callRaiseFreq: 0.56,
+      postflopAggression: 0.46,
+      bluffFreq: 0.24,
+      drawChase: 0.62,
+      weakPairCall: 0.50,
+      betSizeSensitivity: 0.45,
+      positionalAwareness: 0.40
+    }
+  },
+  {
+    id: 'opp-4',
+    name: 'Greg',
+    archetype: 'Tight-Passive',
+    description: 'Selective preflop and passive postflop; his raises almost always mean a monster.',
+    profile: {
+      vpip: 0.22,
+      pfr: 0.08,
+      limpFreq: 0.15,
+      callRaiseFreq: 0.38,
+      postflopAggression: 0.22,
+      bluffFreq: 0.05,
+      drawChase: 0.42,
+      weakPairCall: 0.35,
+      betSizeSensitivity: 0.68,
+      positionalAwareness: 0.55
+    }
+  },
+  {
+    id: 'opp-5',
+    name: 'Priya',
+    archetype: 'Moderately Aggressive',
+    description: 'Raises strong hands, isolates limpers, and applies pressure in position.',
+    profile: {
+      vpip: 0.29,
+      pfr: 0.21,
+      limpFreq: 0.06,
+      callRaiseFreq: 0.44,
+      postflopAggression: 0.60,
+      bluffFreq: 0.20,
+      drawChase: 0.55,
+      weakPairCall: 0.36,
+      betSizeSensitivity: 0.62,
+      positionalAwareness: 0.78
+    }
+  },
+  {
+    id: 'opp-6',
+    name: 'Sam',
+    archetype: 'Loose Draw Chaser',
+    description: 'Loves suited cards and connectors; rarely folds flush or straight draws.',
+    profile: {
+      vpip: 0.52,
+      pfr: 0.10,
+      limpFreq: 0.38,
+      callRaiseFreq: 0.68,
+      postflopAggression: 0.28,
+      bluffFreq: 0.10,
+      drawChase: 0.92,
+      weakPairCall: 0.56,
+      betSizeSensitivity: 0.30,
+      positionalAwareness: 0.25
+    }
+  }
+];
+
+export const TABLE_PRESETS = {
+  casual_home: {
+    id: 'casual_home',
+    name: 'Casual Home Game',
+    summary: 'Default loose-passive friends table with frequent limpers, multiway flops, and low bluffing.',
+    opponents: () => cloneOpponents(DEFAULT_HOME_GAME_OPPONENTS)
+  },
+  extreme_loose_passive: {
+    id: 'extreme_loose_passive',
+    name: 'Extremely Loose-Passive',
+    summary: 'Heavy limp trains, 4-to-6-way flops, calling stations who hate folding any pair or draw.',
+    opponents: () =>
+      cloneOpponents(DEFAULT_HOME_GAME_OPPONENTS).map((opp) => ({
+        ...opp,
+        archetype: opp.id === 'opp-2' ? 'Super Calling Station' : 'Very Loose-Passive',
+        profile: {
+          ...opp.profile,
+          vpip: clamp(opp.profile.vpip + 0.16, 0.45, 0.78),
+          pfr: clamp(opp.profile.pfr - 0.04, 0.04, 0.12),
+          limpFreq: clamp(opp.profile.limpFreq + 0.18, 0.35, 0.65),
+          callRaiseFreq: clamp(opp.profile.callRaiseFreq + 0.16, 0.65, 0.90),
+          postflopAggression: clamp(opp.profile.postflopAggression - 0.10, 0.12, 0.32),
+          bluffFreq: clamp(opp.profile.bluffFreq - 0.06, 0.02, 0.10),
+          drawChase: clamp(opp.profile.drawChase + 0.14, 0.72, 0.95),
+          weakPairCall: clamp(opp.profile.weakPairCall + 0.16, 0.68, 0.94),
+          betSizeSensitivity: clamp(opp.profile.betSizeSensitivity - 0.15, 0.12, 0.38)
+        }
+      }))
+  },
+  balanced_rec: {
+    id: 'balanced_rec',
+    name: 'Balanced Recreational',
+    summary: 'Mix of loose limpers and a couple of tighter, more positionally aware players.',
+    opponents: () =>
+      cloneOpponents(DEFAULT_HOME_GAME_OPPONENTS).map((opp, idx) => ({
+        ...opp,
+        profile: {
+          ...opp.profile,
+          vpip: clamp(opp.profile.vpip - (idx % 2 === 0 ? 0.08 : 0.04), 0.20, 0.50),
+          pfr: clamp(opp.profile.pfr + 0.05, 0.10, 0.26),
+          limpFreq: clamp(opp.profile.limpFreq - 0.12, 0.04, 0.26),
+          postflopAggression: clamp(opp.profile.postflopAggression + 0.10, 0.28, 0.66),
+          positionalAwareness: clamp(opp.profile.positionalAwareness + 0.18, 0.35, 0.85)
+        }
+      }))
+  },
+  tight_aggressive: {
+    id: 'tight_aggressive',
+    name: 'Tight-Aggressive',
+    summary: 'Disciplined raise-or-fold preflop play, sharper positional ranges, and more postflop pressure.',
+    opponents: () =>
+      cloneOpponents(DEFAULT_HOME_GAME_OPPONENTS).map((opp, idx) => ({
+        ...opp,
+        archetype: idx % 2 === 0 ? 'Tight-Aggressive' : 'Solid Regular',
+        profile: {
+          vpip: 0.22 + (idx % 3) * 0.03,
+          pfr: 0.18 + (idx % 3) * 0.02,
+          limpFreq: 0.02,
+          callRaiseFreq: 0.34 + (idx % 2) * 0.05,
+          postflopAggression: 0.62 + (idx % 3) * 0.05,
+          bluffFreq: 0.22 + (idx % 2) * 0.04,
+          drawChase: 0.52,
+          weakPairCall: 0.30,
+          betSizeSensitivity: 0.72,
+          positionalAwareness: 0.84
+        }
+      }))
+  },
+  custom: {
+    id: 'custom',
+    name: 'Custom Table',
+    summary: 'Your custom per-opponent tendencies.',
+    opponents: () => cloneOpponents(DEFAULT_HOME_GAME_OPPONENTS)
+  }
+};
+
+export function cloneOpponents(list) {
+  return list.map((o) => ({
+    ...o,
+    profile: { ...o.profile }
+  }));
+}
+
+function clamp(v, lo, hi) {
+  return Math.max(lo, Math.min(hi, v));
+}
+
+function positionBonus(position, awareness) {
+  const map = { UTG: -9, LJ: -5, HJ: -2, CO: 4, BTN: 9, 'BTN/SB': 6, SB: -1, BB: 2 };
+  return (map[position] || 0) * awareness;
+}
+
+/**
+ * Chooses a legal, realistic action for a bot using ONLY `publicView` and `ownHoleCards`.
+ * Strictly leak-free: cannot access other players' hole cards or future community cards.
+ */
+export function chooseOpponentAction(publicView, ownHoleCards, legalActions, profile, rng = null) {
+  if (!legalActions || !legalActions.canAct) {
+    throw new Error('chooseOpponentAction called when opponent cannot act.');
+  }
+  const me = publicView.players[legalActions.seat];
+  if (!ownHoleCards || ownHoleCards.length !== 2) {
+    throw new Error('Opponent must have 2 private hole cards.');
+  }
+
+  if (publicView.street === 'preflop') {
+    return choosePreflopAction(publicView, me, ownHoleCards, legalActions, profile, rng);
+  }
+  return choosePostflopAction(publicView, me, ownHoleCards, legalActions, profile, rng);
+}
+
+function choosePreflopAction(view, me, holeCards, legal, prof, rng) {
+  const roll = randomFloat(rng);
+  const rawScore = scoreStartingHand(holeCards[0], holeCards[1]);
+  const posAdj = positionBonus(me.position, prof.positionalAwareness);
+  const suited = holeCards[0].suit === holeCards[1].suit;
+  const pair = holeCards[0].rank === holeCards[1].rank;
+
+  // Count prior preflop raises and limps
+  const preActions = view.actions.filter((a) => a.street === 'preflop');
+  const raises = preActions.filter((a) => ['raise', 'reraise', 'allin_raise'].includes(a.type));
+  const limps = preActions.filter((a) => a.type === 'limp');
+
+  // Effective threshold derived from VPIP & PFR (higher VPIP -> lower score threshold)
+  const vpipThreshold = clamp(82 - prof.vpip * 72, 22, 68);
+  const raiseThreshold = clamp(92 - prof.pfr * 110, 56, 86);
+
+  // Small noise so bots don't play identically every hand
+  const noise = (randomFloat(rng) - 0.5) * 8;
+  const handVal = rawScore + posAdj + noise + (suited && limps.length >= 1 ? 4 : 0) + (pair && limps.length >= 1 ? 4 : 0);
+
+  // Case 1: Unopened or only limpers before us (currentBet === bigBlind)
+  if (raises.length === 0) {
+    // BB option to check or raise over limpers
+    if (legal.canCheck) {
+      if (legal.canRaise && handVal >= raiseThreshold + 2 && roll < 0.72 + prof.pfr) {
+        const size = clampRaise(
+          Math.round((3 + limps.length) * view.bigBlind),
+          legal
+        );
+        return { type: 'raise', amount: size };
+      }
+      return { type: 'check' };
+    }
+
+    // Should we raise (open or isolate)?
+    const wantsRaise =
+      legal.canRaise &&
+      (handVal >= raiseThreshold || (rawScore >= 82 && roll < 0.85)) &&
+      roll > prof.limpFreq * 0.45;
+
+    if (wantsRaise) {
+      const mult = limps.length > 0 ? 3 + Math.min(3, limps.length) : 2.5 + (randomFloat(rng) < 0.4 ? 0.5 : 0);
+      const target = clampRaise(Math.round(mult * view.bigBlind), legal);
+      return { type: 'raise', amount: target };
+    }
+
+    // Loose-passive players love limping in (or overlimping behind limpers)
+    const limpBonus = limps.length * 4 + (me.position === 'SB' ? 6 : 0);
+    const limpThreshold = vpipThreshold - limpBonus;
+    if (legal.canCall && handVal >= limpThreshold) {
+      // Tight-aggressive bots rarely limp; they either raise or fold
+      if (prof.limpFreq < 0.08 && limps.length === 0 && rawScore < raiseThreshold) {
+        if (legal.canRaise && handVal >= vpipThreshold + 4) {
+          return { type: 'raise', amount: clampRaise(Math.round(2.5 * view.bigBlind), legal) };
+        }
+        return { type: 'fold' };
+      }
+      if (randomFloat(rng) < Math.max(0.25, prof.limpFreq * 1.4 + (limps.length > 0 ? 0.25 : 0))) {
+        return { type: 'call' };
+      }
+    }
+
+    return { type: 'fold' };
+  }
+
+  // Case 2: Facing a raise or reraise
+  const facingReraise = raises.length >= 2;
+  const raiseSizeBB = view.currentBet / view.bigBlind;
+  const sizePenalty = Math.max(0, (raiseSizeBB - 3) * (1.2 + prof.betSizeSensitivity * 2.8));
+  const potOdds = calculatePotOdds(view.pot, legal.toCall);
+
+  // 3-bet / 4-bet with monsters (or occasional aggressive light 3-bet)
+  const reraiseThreshold = facingReraise ? 91 : clamp(89 - prof.pfr * 35, 76, 89);
+  if (legal.canRaise && handVal >= reraiseThreshold + sizePenalty * 0.35 && roll < 0.65 + prof.pfr) {
+    const target = clampRaise(Math.round(view.currentBet * (facingReraise ? 2.4 : 2.8)), legal);
+    return { type: 'raise', amount: target };
+  }
+
+  // Calling a raise
+  const callThreshold =
+    clamp(78 - prof.callRaiseFreq * 52, 28, 72) +
+    sizePenalty +
+    (facingReraise ? 12 : 0) -
+    (potOdds.requiredEquity < 0.22 ? 6 : 0) -
+    (me.position === 'BB' ? 5 : 0);
+
+  if (legal.canCall && handVal >= callThreshold) {
+    return { type: 'call' };
+  }
+
+  return legal.canCheck ? { type: 'check' } : { type: 'fold' };
+}
+
+function choosePostflopAction(view, me, holeCards, legal, prof, rng) {
+  const board = view.board;
+  const made = classifyMadeHand(holeCards, board);
+  const drawInfo = analyzeDraws(holeCards, board);
+  const tex = analyzeBoardTexture(board);
+  const potOdds = calculatePotOdds(view.pot, legal.toCall);
+  const activeOpps = view.players.filter((p) => !p.sittingOut && !p.folded && p.seat !== me.seat).length;
+  const multiwayFactor = Math.max(0, activeOpps - 1);
+
+  // Map made hand + draws into a practical 0..100 postflop strength score
+  const tierBase = {
+    monster: 90,
+    strong: 74,
+    medium: 56,
+    marginal: 39,
+    weak: 18
+  };
+  let strength = tierBase[made.strengthTier] || 20;
+
+  if (made.subType === 'top_pair_strong' || made.subType === 'overpair') strength = 76;
+  if (made.subType === 'top_pair_weak') strength = 61;
+  if (made.subType === 'middle_pair') strength = 44;
+  if (made.subType === 'bottom_pair' || made.subType === 'underpair') strength = 34;
+  if (made.boardPlays) strength = 16;
+
+  // Multiway caution for one-pair hands
+  if (made.category === 1 && multiwayFactor >= 2) {
+    strength -= multiwayFactor * (2.5 + prof.positionalAwareness * 3.5);
+  }
+  // Dangerous wet board adjustment for vulnerable pairs
+  if (made.category <= 1 && (tex.fourToFlush || tex.fourToStraight)) {
+    strength -= 10;
+  }
+
+  // Draw equity value (flop/turn only)
+  const drawValue =
+    board.length < 5
+      ? Math.min(34, drawInfo.cleanOuts * (board.length === 3 ? 2.5 : 1.7))
+      : 0;
+  const combined = Math.min(99, Math.max(strength, strength * 0.72 + drawValue));
+
+  const roll = randomFloat(rng);
+  const noise = (randomFloat(rng) - 0.5) * 10;
+
+  // Situation A: Checked to us (canCheck)
+  if (legal.canCheck) {
+    // Value bet strong/monster hands (and sometimes medium hands if aggressive)
+    const valueThreshold = clamp(68 - prof.postflopAggression * 24, 46, 68);
+    if (legal.canBet && strength + noise >= valueThreshold) {
+      // Passive players occasionally slow-play monsters or check medium hands
+      const betChance = strength >= 82 ? 0.78 + prof.postflopAggression * 0.2 : 0.42 + prof.postflopAggression * 0.55;
+      if (roll < betChance) {
+        const frac = strength >= 82 ? 0.65 : tex.wetness === 'wet' ? 0.6 : 0.45;
+        const size = clampRaise(Math.max(view.bigBlind, Math.round(view.pot * frac)), legal);
+        return { type: 'bet', amount: size };
+      }
+    }
+
+    // Semi-bluff strong draws or stab-bluff air according to bluffFreq
+    const canSemiBluff = drawInfo.cleanOuts >= 8 && roll < prof.postflopAggression * 0.55 + prof.bluffFreq * 0.6;
+    const canPureBluff = activeOpps <= 2 && roll < prof.bluffFreq * (view.street === 'river' ? 0.75 : 0.9);
+    if (legal.canBet && (canSemiBluff || canPureBluff)) {
+      const frac = canSemiBluff ? 0.55 : 0.5;
+      const size = clampRaise(Math.max(view.bigBlind, Math.round(view.pot * frac)), legal);
+      return { type: 'bet', amount: size };
+    }
+
+    return { type: 'check' };
+  }
+
+  // Situation B: Facing a bet or raise (canCall)
+  const betFractionOfPot = view.pot > legal.toCall ? legal.toCall / Math.max(1, view.pot - legal.toCall) : 1;
+  const betPressure = betFractionOfPot * (8 + prof.betSizeSensitivity * 22);
+
+  // Raise for value with monsters / very strong hands (rarely bluff-raise for passive bots)
+  const raiseThresh = clamp(86 - prof.postflopAggression * 14, 74, 88);
+  if (legal.canRaise && strength + noise >= raiseThresh && roll < 0.35 + prof.postflopAggression * 0.55) {
+    const target = clampRaise(Math.round(view.currentBet * 2.5 + view.pot * 0.25), legal);
+    return { type: 'raise', amount: target };
+  }
+  if (legal.canRaise && drawInfo.hasComboDraw && roll < prof.postflopAggression * 0.35) {
+    const target = clampRaise(Math.round(view.currentBet * 2.4), legal);
+    return { type: 'raise', amount: target };
+  }
+
+  // Evaluate calling with made hand
+  if (strength >= 64) {
+    return { type: 'call' };
+  }
+
+  // Weak/medium pair calling tendency (crucial for realistic calling stations!)
+  if (made.category === 1 && !made.boardPlays) {
+    const pairScore = strength - betPressure + prof.weakPairCall * 34;
+    if (pairScore >= 46 || (made.subType === 'top_pair_weak' && prof.weakPairCall >= 0.45 && betFractionOfPot <= 1.1)) {
+      return { type: 'call' };
+    }
+  }
+
+  // Draw chasing tendency
+  if (board.length < 5 && drawInfo.totalOuts >= 4) {
+    const drawProb = board.length === 3 ? drawInfo.byRiverProb * 0.78 : drawInfo.nextCardProb;
+    const effectiveNeeded = potOdds.requiredEquity * (1.28 - prof.drawChase * 0.62);
+    if (drawProb >= effectiveNeeded || (drawInfo.totalOuts >= 8 && roll < prof.drawChase)) {
+      return { type: 'call' };
+    }
+  }
+
+  // Calling stations sometimes float overcards or board pairs on flop against small bets
+  if (
+    view.street === 'flop' &&
+    betFractionOfPot <= 0.55 &&
+    (drawInfo.overcardCount >= 2 || drawInfo.backdoorFlush) &&
+    roll < prof.weakPairCall * 0.5
+  ) {
+    return { type: 'call' };
+  }
+
+  // Combined strength vs bet pressure fallback
+  if (combined - betPressure >= 50) {
+    return { type: 'call' };
+  }
+
+  return { type: 'fold' };
+}
+
+function clampRaise(target, legal) {
+  const minR = legal.minRaiseTo;
+  const maxR = legal.maxRaiseTo;
+  if (target <= minR) return minR;
+  if (target >= maxR) return maxR;
+  return Math.round(target);
+}

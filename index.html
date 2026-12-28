@@ -1,0 +1,192 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Hold'em Coach — Interactive Texas Hold'em Poker Trainer</title>
+  <meta name="description" content="Play 7-handed Texas Hold'em against realistic loose-passive home-game opponents and get detailed, non-results-oriented coaching after every hand.">
+  <link rel="icon" type="image/svg+xml" href="./favicon.svg">
+  <link rel="stylesheet" href="./styles.css">
+</head>
+<body>
+  <div id="app" class="app-shell">
+    <!-- Top Header & Navigation -->
+    <header class="topbar">
+      <div class="brand">
+        <span class="brand-mark" aria-hidden="true">♠</span>
+        <div class="brand-text">
+          <span class="brand-title">Hold'em Coach</span>
+          <span class="brand-sub" id="preset-badge">Casual Home Game</span>
+        </div>
+      </div>
+
+      <nav class="nav-tabs" aria-label="Training Modes">
+        <button class="nav-tab active" data-view="table">Table</button>
+        <button class="nav-tab" data-view="preflop">Preflop Drill</button>
+        <button class="nav-tab" data-view="postflop">Postflop Drill</button>
+        <button class="nav-tab" data-view="mistakes">Mistakes <span class="badge-pill" id="mistake-count-badge">0</span></button>
+        <button class="nav-tab" data-view="drills">Focused Drills</button>
+        <button class="nav-tab" data-view="stats">Stats</button>
+        <button class="nav-tab" data-view="charts">Charts</button>
+      </nav>
+
+      <div class="topbar-actions">
+        <button id="speed-toggle-btn" class="icon-btn" title="Change animation speed">Speed: Normal</button>
+        <button id="history-toggle-btn" class="icon-btn" title="Toggle hand history">Log</button>
+        <button id="settings-open-btn" class="icon-btn accent" title="Table & opponent settings">Settings</button>
+      </div>
+    </header>
+
+    <!-- Primary Content Area -->
+    <main class="main-stage">
+      <!-- VIEW 1: FULL 7-PLAYER TABLE -->
+      <section id="view-table" class="view-panel active" aria-label="Poker Table">
+        <div class="table-layout">
+          <div class="table-stage">
+            <div class="felt-rail">
+              <div class="felt-surface" id="poker-table">
+                <!-- Seats 1..6 (opponents) and Seat 0 (Hero) rendered dynamically -->
+                <div class="seats-layer" id="seats-layer"></div>
+
+                <!-- Table Center: Street, Pot, Community Cards -->
+                <div class="table-center">
+                  <div class="center-meta">
+                    <span class="street-pill" id="street-label">PREFLOP</span>
+                    <span class="hand-num" id="hand-number-label">Hand #1</span>
+                  </div>
+                  <div class="pot-display" id="pot-display">
+                    <span class="pot-label">POT</span>
+                    <span class="pot-value" id="pot-value">0</span>
+                  </div>
+                  <div class="side-pots-display" id="side-pots-display"></div>
+                  <div class="board-cards" id="board-cards" aria-label="Community cards"></div>
+                  <div class="status-banner" id="table-status-banner"></div>
+                </div>
+              </div>
+            </div>
+
+            <!-- Action Dock (Uncluttered: Zero coaching spoilers during play!) -->
+            <div class="action-dock" id="action-dock">
+              <div class="hero-telemetry">
+                <div class="tele-item">
+                  <span class="tele-label">Position</span>
+                  <span class="tele-value" id="hud-position">—</span>
+                </div>
+                <div class="tele-item">
+                  <span class="tele-label">To Call</span>
+                  <span class="tele-value" id="hud-tocall">0</span>
+                </div>
+                <div class="tele-item">
+                  <span class="tele-label">Pot</span>
+                  <span class="tele-value" id="hud-pot">0</span>
+                </div>
+                <div class="tele-item">
+                  <span class="tele-label">Your Stack</span>
+                  <span class="tele-value" id="hud-stack">200</span>
+                </div>
+              </div>
+
+              <div class="bet-sizing-row" id="bet-sizing-row">
+                <div class="quick-bets" id="quick-bets"></div>
+                <div class="slider-group">
+                  <input type="range" id="bet-slider" min="2" max="200" step="1" value="6" aria-label="Bet or raise amount">
+                  <input type="number" id="bet-input" min="2" max="200" step="1" value="6" aria-label="Exact bet amount">
+                </div>
+              </div>
+
+              <div class="action-buttons" id="action-buttons">
+                <button class="btn btn-fold" id="btn-fold">Fold</button>
+                <button class="btn btn-check-call" id="btn-call">Check</button>
+                <button class="btn btn-raise" id="btn-raise">Raise to 6</button>
+                <button class="btn btn-allin" id="btn-allin">All-In</button>
+              </div>
+
+              <div class="post-fold-controls hidden" id="post-fold-controls">
+                <span class="post-fold-note">You folded this hand.</span>
+                <button class="btn btn-secondary" id="btn-watch-runout">Watch Hand Finish</button>
+                <button class="btn btn-raise" id="btn-skip-review">Skip to Hand Review</button>
+              </div>
+
+              <div class="hand-ended-bar hidden" id="hand-ended-bar">
+                <button class="btn btn-secondary" id="btn-open-review">Open Hand Review</button>
+                <button class="btn btn-raise" id="btn-deal-next">Deal Next Hand</button>
+              </div>
+            </div>
+          </div>
+
+          <!-- Collapsible Hand History Drawer -->
+          <aside class="history-drawer hidden" id="history-drawer" aria-label="Hand History">
+            <div class="drawer-header">
+              <h3>Hand History</h3>
+              <button class="icon-btn small" id="history-close-btn">Close</button>
+            </div>
+            <div class="history-list" id="history-list"></div>
+          </aside>
+        </div>
+
+        <!-- Post-Hand Review Overlay / Panel -->
+        <section class="review-overlay hidden" id="review-overlay" aria-label="Post-Hand Coaching Review">
+          <div class="review-sheet">
+            <div class="review-header">
+              <div>
+                <span class="eyebrow">Post-Hand Coaching Review</span>
+                <h2 id="review-title">Hand #1 Summary</h2>
+              </div>
+              <div class="review-header-actions">
+                <button class="btn btn-secondary" id="btn-review-close">Inspect Table</button>
+                <button class="btn btn-raise" id="btn-review-next">Deal Next Hand</button>
+              </div>
+            </div>
+
+            <div class="review-outcome-banner" id="review-outcome-banner"></div>
+            <div class="review-showdown-strip" id="review-showdown-strip"></div>
+            <div class="review-decisions" id="review-decisions"></div>
+
+            <div class="review-footer">
+              <p class="heuristic-disclaimer">
+                <strong>Heuristic Training Engine:</strong> Recommendations are tailored for casual, loose-passive 7-handed home games using only information visible when you acted. They are educational guidelines, not solver-proven GTO solutions.
+              </p>
+              <button class="btn btn-raise" id="btn-review-next-bottom">Deal Next Hand</button>
+            </div>
+          </div>
+        </section>
+      </section>
+
+      <!-- VIEW 2: STARTING-HAND TRAINER -->
+      <section id="view-preflop" class="view-panel" aria-label="Starting Hand Trainer"></section>
+
+      <!-- VIEW 3: POSTFLOP TRAINER -->
+      <section id="view-postflop" class="view-panel" aria-label="Postflop Trainer"></section>
+
+      <!-- VIEW 4: MISTAKE REVIEW -->
+      <section id="view-mistakes" class="view-panel" aria-label="Mistake Review"></section>
+
+      <!-- VIEW 5: FOCUSED DRILLS -->
+      <section id="view-drills" class="view-panel" aria-label="Focused Drills"></section>
+
+      <!-- VIEW 6: STATISTICS & PROGRESS -->
+      <section id="view-stats" class="view-panel" aria-label="Statistics and Progress"></section>
+
+      <!-- VIEW 7: REFERENCE CHARTS -->
+      <section id="view-charts" class="view-panel" aria-label="Reference Charts"></section>
+    </main>
+  </div>
+
+  <!-- Settings & Opponent Customization Modal -->
+  <div class="modal-backdrop hidden" id="settings-modal" role="dialog" aria-modal="true" aria-labelledby="settings-title">
+    <div class="modal-card">
+      <div class="modal-header">
+        <h2 id="settings-title">Table & Opponent Settings</h2>
+        <button class="icon-btn small" id="settings-close-btn">Close</button>
+      </div>
+      <div class="modal-body" id="settings-body"></div>
+      <div class="modal-footer">
+        <button class="btn btn-secondary" id="settings-reset-btn">Reset Defaults</button>
+        <button class="btn btn-raise" id="settings-save-btn">Save & Apply</button>
+      </div>
+    </div>
+  </div>
+
+  <script type="module" src="./js/app.js"></script>
+</body>
+</html>

@@ -1,0 +1,609 @@
+/**
+ * Rendering helpers for playing cards, poker table seats, post-hand reviews,
+ * trainers, statistics dashboard, interactive 13x13 reference charts, and settings modal.
+ */
+
+import { RANK_CHARS, SUIT_SYMBOLS, formatCards } from './deck.js';
+import { calculateSidePots } from './pots.js';
+import { summarizeStats } from './stats.js';
+import { TRAIT_METADATA, TABLE_PRESETS } from './opponents.js';
+import {
+  CHART_SCENARIOS,
+  buildMatrixForScenario,
+  HAND_RANKINGS_REF,
+  DRAWING_ODDS_REF,
+  POT_ODDS_REF,
+  POSTFLOP_GUIDELINES_REF,
+  GLOSSARY_REF,
+  getReferenceSources
+} from './reference.js';
+
+export function escapeHtml(str) {
+  return String(str ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
+
+export function renderCardHtml(card, { size = '', hidden = false, animate = false } = {}) {
+  const classes = ['playing-card', size, animate ? 'deal-anim' : ''];
+  if (hidden || !card) {
+    classes.push('back');
+    return `<div class="${classes.filter(Boolean).join(' ')}" aria-label="Face-down card"></div>`;
+  }
+  classes.push(card.color);
+  const rank = RANK_CHARS[card.rank];
+  const suit = SUIT_SYMBOLS[card.suit];
+  return `
+    <div class="${classes.filter(Boolean).join(' ')}" aria-label="${escapeHtml(card.label)}">
+      <div style="display:flex;align-items:center;justify-content:space-between;">
+        <span class="card-rank">${rank}</span>
+        <span class="card-suit-sm">${suit}</span>
+      </div>
+      <span class="card-suit-lg">${suit}</span>
+    </div>
+  `;
+}
+
+/**
+ * Renders all 7 seats around the poker table.
+ */
+export function renderTableSeats(container, state, { revealShowdownCards = false, revealedOpponents = false } = {}) {
+  const winners = new Set();
+  if (state.showdown?.payouts) {
+    for (const [seat, amt] of Object.entries(state.showdown.payouts)) {
+      if (amt > 0) winners.add(Number(seat));
+    }
+  }
+
+  container.innerHTML = state.players
+    .map((p) => {
+      const isActing = !state.handComplete && state.actorSeat === p.seat;
+      const isWinner = state.handComplete && winners.has(p.seat);
+      const seatClasses = [
+        'seat',
+        p.isHuman ? 'is-hero' : '',
+        isActing ? 'is-acting' : '',
+        p.folded ? 'is-folded' : '',
+        isWinner ? 'is-winner' : ''
+      ]
+        .filter(Boolean)
+        .join(' ');
+
+      const showCards =
+        p.isHuman ||
+        (revealShowdownCards && !p.folded && state.showdown && !state.showdown.uncontested) ||
+        (revealedOpponents && p.holeCards.length === 2);
+
+      const cardSize = p.isHuman ? '' : 'sm';
+      const cardsHtml = p.holeCards.length
+        ? p.holeCards.map((c) => renderCardHtml(c, { size: cardSize, hidden: !showCards })).join('')
+        : '';
+
+      const posClass =
+        p.position === 'BTN' || p.position === 'BTN/SB'
+          ? 'is-btn'
+          : p.position === 'SB' || p.position === 'BB'
+            ? 'is-blind'
+            : '';
+
+      const actionBadge = p.lastAction
+        ? `<div class="seat-action-badge act-${escapeHtml(p.lastAction.type)}">${escapeHtml(p.lastAction.label)}</div>`
+        : '';
+
+      const dealerPuck = state.buttonSeat === p.seat ? '<div class="dealer-puck" title="Dealer Button">D</div>' : '';
+
+      return `
+        <div class="${seatClasses}" data-seat="${p.seat}">
+          <div class="seat-cards">${cardsHtml}</div>
+          <div class="seat-card">
+            ${dealerPuck}
+            <div class="seat-top">
+              <span class="seat-name">${escapeHtml(p.name)}</span>
+              <span class="seat-pos ${posClass}">${escapeHtml(p.position)}</span>
+            </div>
+            <div class="seat-meta">
+              <span class="seat-stack">${p.stack}</span>
+              <span class="seat-style">${escapeHtml(p.isHuman ? 'You' : p.archetype)}</span>
+            </div>
+            ${actionBadge}
+          </div>
+        </div>
+      `;
+    })
+    .join('');
+}
+
+/**
+ * Renders the 5 community card slots (supporting staged flop reveal animation!).
+ */
+export function renderBoardCards(container, board, visibleCount = board.length, newlyRevealedIndex = -1) {
+  const slots = [];
+  for (let i = 0; i < 5; i++) {
+    if (i < visibleCount && board[i]) {
+      slots.push(renderCardHtml(board[i], { animate: i === newlyRevealedIndex }));
+    } else {
+      slots.push('<div class="card-slot-empty" aria-hidden="true"></div>');
+    }
+  }
+  container.innerHTML = slots.join('');
+}
+
+export function renderSidePots(container, state) {
+  const hasAllIn = state.players.some((p) => !p.folded && p.allIn);
+  if (!hasAllIn) {
+    container.innerHTML = '';
+    return;
+  }
+  const pots = calculateSidePots(state.players);
+  if (pots.length <= 1) {
+    container.innerHTML = '';
+    return;
+  }
+  container.innerHTML = pots
+    .map((p) => `<span class="side-pot-chip">${escapeHtml(p.name)}: ${p.amount}</span>`)
+    .join('');
+}
+
+/**
+ * Renders chronological post-hand coaching review (Section 9 & 10).
+ */
+export function renderDecisionCardHtml(review, { showActualEquityNote = null } = {}) {
+  const grade = review.assessment;
+  const meta = review.assessmentMeta;
+  const heroCardsHtml = (review.heroCards || []).map((c) => renderCardHtml(c, { size: 'sm' })).join('');
+  const boardHtml = (review.board || []).length
+    ? review.board.map((c) => renderCardHtml(c, { size: 'sm' })).join('')
+    : '<span style="color:var(--text-dim);font-size:12px;">Preflop (no community cards)</span>';
+
+  const mathChips = [];
+  mathChips.push(`<span class="math-chip">Position: <strong>${escapeHtml(review.heroPosition)}</strong></span>`);
+  mathChips.push(`<span class="math-chip">Pot: <strong>${review.pot}</strong></span>`);
+  if (review.toCall > 0) {
+    mathChips.push(`<span class="math-chip">To Call: <strong>${review.toCall}</strong></span>`);
+    if (review.stats?.potOdds) {
+      mathChips.push(`<span class="math-chip">Pot Odds: <strong>${review.stats.potOdds.ratioLabel}</strong> (Need <strong>${review.stats.potOdds.requiredEquityPct}%</strong>)</span>`);
+    }
+  }
+  if (review.stats?.spr !== undefined && review.street !== 'preflop') {
+    mathChips.push(`<span class="math-chip">SPR: <strong>${review.stats.spr}</strong></span>`);
+  }
+  if (review.stats?.effectiveStackBB !== undefined) {
+    mathChips.push(`<span class="math-chip">Effective Stack: <strong>${review.stats.effectiveStackBB} BB</strong></span>`);
+  }
+  if (review.madeHand) {
+    mathChips.push(`<span class="math-chip">Made Hand: <strong>${escapeHtml(review.madeHand)}</strong></span>`);
+  }
+  if (review.stats?.outs > 0) {
+    const dirtyTxt = review.stats.dirtyOuts > 0 ? ` (${review.stats.dirtyOuts} dirty → ~${review.stats.cleanOuts} clean)` : '';
+    mathChips.push(`<span class="math-chip">Draw Outs: <strong>${review.stats.outs}${dirtyTxt}</strong></span>`);
+    mathChips.push(`<span class="math-chip">Next Card: <strong>${review.stats.nextCardProbPct}%</strong>${review.street === 'flop' ? ` · By River: <strong>${review.stats.byRiverProbPct}%</strong> (Rule of 4 ≈ ${review.stats.ruleOf4Or2Pct}%)` : ` (Rule of 2 ≈ ${review.stats.ruleOf4Or2Pct}%)`}</span>`);
+  }
+  if (review.stats?.rangeEquity) {
+    mathChips.push(`<span class="math-chip" title="Monte Carlo against plausible opponent ranges from public info only">Est. Range Equity: <strong>${review.stats.rangeEquity.equityPct}%</strong></span>`);
+  } else {
+    mathChips.push(`<span class="math-chip" data-equity-slot="${review.decisionIndex}">Est. Range Equity: <strong>Calculating…</strong></span>`);
+  }
+
+  const altHtml = review.acceptableLabels?.length
+    ? `<div class="compare-box"><div class="label">Reasonable Alternatives</div><div class="val">${escapeHtml(review.acceptableLabels.join(', '))}</div></div>`
+    : '';
+
+  const dirtyListHtml = review.stats?.dirtyOutNotes?.length
+    ? `<div style="font-size:12px;color:#ffd479;">Dirty-out cautions: ${escapeHtml(review.stats.dirtyOutNotes.join(' · '))}</div>`
+    : '';
+
+  const sourcesHtml = (review.sources || [])
+    .map(
+      (s) =>
+        `<a class="source-link" href="${escapeHtml(s.url)}" target="_blank" rel="noopener noreferrer">${escapeHtml(s.title)} ↗</a>`
+    )
+    .join('');
+
+  return `
+    <article class="decision-card grade-${escapeHtml(grade)}">
+      <div class="decision-top">
+        <div class="decision-street">
+          <span>${escapeHtml(review.street.toUpperCase())}</span>
+          <span style="font-weight:500;font-size:13px;color:var(--text-muted);">${escapeHtml(review.situationLabel || '')}</span>
+        </div>
+        <span class="grade-badge ${escapeHtml(grade)}">${escapeHtml(meta.label)}</span>
+      </div>
+
+      <div class="decision-visual-row">
+        <div class="mini-cards-group">
+          <span class="mini-cards-label">Your Hand</span>
+          ${heroCardsHtml}
+        </div>
+        <div class="mini-cards-group">
+          <span class="mini-cards-label">Board</span>
+          ${boardHtml}
+        </div>
+      </div>
+
+      <div class="decision-compare">
+        <div class="compare-box">
+          <div class="label">Your Decision</div>
+          <div class="val">${escapeHtml(review.chosenLabel)}</div>
+        </div>
+        <div class="compare-box">
+          <div class="label">Recommended Baseline</div>
+          <div class="val" style="color:var(--brass-bright);">${escapeHtml(review.recommendedLabel)}</div>
+        </div>
+        ${altHtml}
+      </div>
+
+      <div class="principle-callout">
+        <strong>Principle:</strong> ${escapeHtml(review.principle)}
+      </div>
+
+      <p class="decision-explanation">${escapeHtml(review.explanation)}</p>
+      ${dirtyListHtml}
+
+      <div class="math-grid">${mathChips.join('')}</div>
+      ${showActualEquityNote ? `<div style="font-size:12px;color:var(--text-dim);">${escapeHtml(showActualEquityNote)}</div>` : ''}
+      ${sourcesHtml ? `<div class="source-links">${sourcesHtml}</div>` : ''}
+    </article>
+  `;
+}
+
+/**
+ * Renders the Statistics & Progress Tracking view (Section 11).
+ */
+export function renderStatsView(container, statsState, scope = 'session') {
+  const bucket = scope === 'lifetime' ? statsState.lifetime : statsState.session;
+  const s = summarizeStats(bucket);
+  const posRows = Object.entries(s.byPosition)
+    .map(([pos, d]) => `<tr><td><strong>${escapeHtml(pos)}</strong></td><td class="num">${d.total}</td><td class="num">${d.total ? Math.round((d.accurate / d.total) * 100) : 0}%</td></tr>`)
+    .join('');
+
+  const catRows = Object.entries(s.byHandCategory)
+    .sort((a, b) => b[1].total - a[1].total)
+    .map(([cat, d]) => `<tr><td>${escapeHtml(cat)}</td><td class="num">${d.total}</td><td class="num">${d.total ? Math.round((d.accurate / d.total) * 100) : 0}%</td></tr>`)
+    .join('');
+
+  const streetRows = ['preflop', 'flop', 'turn', 'river']
+    .map((st) => {
+      const d = s.byStreet[st] || { total: 0, accurate: 0 };
+      const acc = d.total ? `${Math.round((d.accurate / d.total) * 100)}%` : '—';
+      const fold = s.streetFoldPct[st];
+      return `<tr><td>${st.toUpperCase()}</td><td class="num">${d.total}</td><td class="num">${acc}</td><td class="num">${fold}%</td></tr>`;
+    })
+    .join('');
+
+  const leaksHtml = s.topMistakes.length
+    ? s.topMistakes
+        .map(
+          (m) => `
+        <div class="leak-row">
+          <div>
+            <strong>${escapeHtml(m.label)}</strong> <span style="color:var(--mistake);font-family:var(--font-mono);">(${m.count})</span>
+            <div style="font-size:12.5px;color:var(--text-muted);margin-top:2px;">${escapeHtml(m.advice)}</div>
+          </div>
+          <button class="icon-btn accent" data-launch-drill="${escapeHtml(m.drillId)}">Practice Drill</button>
+        </div>`
+        )
+        .join('')
+    : '<p style="color:var(--text-muted);margin:0;">No recurring leaks recorded yet. Play hands at the table to populate personalized practice tips.</p>';
+
+  const trendHtml = s.trend
+    ? `<div class="process-note">
+         <strong>Progress Trend:</strong> Early ${s.trend.earlyHands} hands averaged <strong>${s.trend.earlyAccuracy}%</strong> decision accuracy; your most recent ${s.trend.recentHands} hands averaged <strong>${s.trend.recentAccuracy}%</strong> (${s.trend.delta >= 0 ? '+' : ''}${s.trend.delta}%).
+       </div>`
+    : `<div class="process-note">Play at least 8 hands in this view to unlock your decision-discipline improvement trend.</div>`;
+
+  container.innerHTML = `
+    <div class="page-container">
+      <div class="section-header">
+        <div>
+          <h1>Statistics & Progress</h1>
+          <p>Process-first tracking: your decisions are judged by the exact situations you faced, not chips won or fixed fold targets.</p>
+        </div>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;">
+          <button class="icon-btn ${scope === 'session' ? 'accent' : ''}" data-stats-scope="session">Current Session</button>
+          <button class="icon-btn ${scope === 'lifetime' ? 'accent' : ''}" data-stats-scope="lifetime">Lifetime</button>
+          <button class="icon-btn" id="btn-reset-session-stats">Reset Session</button>
+          <button class="icon-btn" id="btn-reset-all-stats">Reset All</button>
+        </div>
+      </div>
+
+      <div class="kpi-grid">
+        <div class="kpi-card"><div class="kpi-label">Hands Played</div><div class="kpi-val">${s.handsPlayed}</div><div class="kpi-sub">Win rate: ${s.winPct}%</div></div>
+        <div class="kpi-card"><div class="kpi-label">Decision Accuracy</div><div class="kpi-val ${s.accuracyPct >= 70 ? 'pos' : ''}">${s.accuracyPct}%</div><div class="kpi-sub">${s.accurateDecisions} / ${s.totalDecisions} decisions</div></div>
+        <div class="kpi-card"><div class="kpi-label">VPIP / PFR</div><div class="kpi-val">${s.vpipPct}% / ${s.pfrPct}%</div><div class="kpi-sub">Flops seen: ${s.flopsSeenPct}%</div></div>
+        <div class="kpi-card"><div class="kpi-label">Preflop Fold Rate</div><div class="kpi-val">${s.actualPreflopFoldPct}%</div><div class="kpi-sub">Rec for your spots: ${s.recommendedPreflopFoldPct}%</div></div>
+        <div class="kpi-card"><div class="kpi-label">Preflop Limps / Raises</div><div class="kpi-val">${s.preflopLimps} / ${s.preflopRaises}</div><div class="kpi-sub">Folds: ${s.preflopFolds}</div></div>
+        <div class="kpi-card"><div class="kpi-label">Net Virtual Chips</div><div class="kpi-val ${s.netChips >= 0 ? 'pos' : 'neg'}">${s.netChips >= 0 ? '+' : ''}${s.netChips}</div><div class="kpi-sub">Separate from decision quality</div></div>
+      </div>
+
+      <div class="card-box" style="display:flex;flex-direction:column;gap:10px;">
+        <div class="principle-callout"><strong>Contextual Preflop Discipline:</strong> ${escapeHtml(s.foldContextNote)}</div>
+        ${trendHtml}
+      </div>
+
+      <div class="stats-two-col">
+        <div class="card-box">
+          <h3 style="margin-top:0;">Most Common Leaks & Next Steps</h3>
+          ${leaksHtml}
+          <div style="margin-top:12px;display:flex;flex-wrap:wrap;gap:8px;">
+            <span class="math-chip">Bad Calls: <strong>${s.mistakes.incorrect_call}</strong></span>
+            <span class="math-chip">Bad Folds: <strong>${s.mistakes.incorrect_fold}</strong></span>
+            <span class="math-chip">Missed Value: <strong>${s.mistakes.missed_value}</strong></span>
+            <span class="math-chip">Unnecessary Bluffs: <strong>${s.mistakes.unnecessary_bluff}</strong></span>
+            <span class="math-chip">Draw Mistakes: <strong>${s.mistakes.draw_mistake}</strong></span>
+          </div>
+        </div>
+
+        <div class="card-box">
+          <h3 style="margin-top:0;">Performance by Street</h3>
+          <table class="data-table">
+            <thead><tr><th>Street</th><th>Decisions</th><th>Accuracy</th><th>Fold %</th></tr></thead>
+            <tbody>${streetRows}</tbody>
+          </table>
+        </div>
+      </div>
+
+      <div class="stats-two-col">
+        <div class="card-box">
+          <h3 style="margin-top:0;">Performance by Position</h3>
+          ${posRows ? `<table class="data-table"><thead><tr><th>Position</th><th>Decisions</th><th>Accuracy</th></tr></thead><tbody>${posRows}</tbody></table>` : '<p style="color:var(--text-muted);">No positional data yet.</p>'}
+        </div>
+        <div class="card-box">
+          <h3 style="margin-top:0;">Performance by Starting-Hand Category</h3>
+          ${catRows ? `<table class="data-table"><thead><tr><th>Hand Category</th><th>Decisions</th><th>Accuracy</th></tr></thead><tbody>${catRows}</tbody></table>` : '<p style="color:var(--text-muted);">No hand category data yet.</p>'}
+        </div>
+      </div>
+    </div>
+  `;
+}
+
+/**
+ * Renders the expandable Reference Charts view (Section 13).
+ */
+export function renderReferenceView(container, { scenarioId = 'rfi_utg', selectedCell = null, opponents } = {}) {
+  const { scenario, grid } = buildMatrixForScenario(scenarioId, opponents);
+
+  let flatSelected = selectedCell;
+  const cellsHtml = grid
+    .flat()
+    .map((cell) => {
+      if (!flatSelected && cell.notation === 'A6o') flatSelected = cell;
+      const isSel = flatSelected && flatSelected.notation === cell.notation;
+      return `<button class="matrix-cell act-${cell.primary} ${isSel ? 'selected' : ''}" data-matrix-hand="${escapeHtml(cell.notation)}" title="${escapeHtml(cell.notation)}: ${cell.primary.toUpperCase()}">${escapeHtml(cell.notation)}</button>`;
+    })
+    .join('');
+
+  if (!flatSelected) flatSelected = grid[0][0];
+
+  const scenarioOptions = CHART_SCENARIOS.map(
+    (sc) => `<option value="${escapeHtml(sc.id)}" ${sc.id === scenarioId ? 'selected' : ''}>${escapeHtml(sc.label)}</option>`
+  ).join('');
+
+  const rankingsRows = HAND_RANKINGS_REF.map(
+    (r) => `<tr><td>${r.rank}. <strong>${escapeHtml(r.name)}</strong></td><td class="num">${escapeHtml(r.example)}</td><td>${escapeHtml(r.desc)}</td></tr>`
+  ).join('');
+
+  const drawRows = DRAWING_ODDS_REF.map(
+    (d) => `<tr><td><strong>${escapeHtml(d.draw)}</strong></td><td class="num">${d.outs}</td><td class="num">${d.flopToTurn}</td><td class="num">${d.turnToRiver}</td><td class="num">${d.flopToRiver}</td><td class="num">${escapeHtml(d.rule42)}</td><td>${escapeHtml(d.note)}</td></tr>`
+  ).join('');
+
+  const potOddsRows = POT_ODDS_REF.map(
+    (p) => `<tr><td><strong>${escapeHtml(p.betPct)}</strong></td><td>${escapeHtml(p.example)}</td><td class="num">${escapeHtml(p.finalPot)}</td><td class="num">${escapeHtml(p.ratio)}</td><td class="num"><strong>${escapeHtml(p.reqEquity)}</strong></td></tr>`
+  ).join('');
+
+  const postflopRows = POSTFLOP_GUIDELINES_REF.map(
+    (g) => `<tr><td><strong>${escapeHtml(g.handType)}</strong></td><td style="color:var(--brass-bright);font-weight:700;">${escapeHtml(g.homeGameAction)}</td><td>${escapeHtml(g.detail)}</td></tr>`
+  ).join('');
+
+  const glossaryHtml = GLOSSARY_REF.map(
+    (g) => `<div style="padding:8px 0;border-bottom:1px solid var(--border-subtle);"><strong>${escapeHtml(g.term)}:</strong> <span style="color:var(--text-muted);">${escapeHtml(g.def)}</span></div>`
+  ).join('');
+
+  const sourcesHtml = getReferenceSources()
+    .map(
+      (s) => `
+      <div style="padding:8px 0;border-bottom:1px solid var(--border-subtle);">
+        <span style="font-size:11px;color:var(--brass-bright);font-weight:700;text-transform:uppercase;">${escapeHtml(s.category)}</span><br>
+        <a class="source-link" style="display:inline-block;margin:4px 0;" href="${escapeHtml(s.url)}" target="_blank" rel="noopener noreferrer">${escapeHtml(s.title)} ↗</a>
+        <div style="font-size:12.5px;color:var(--text-muted);">${escapeHtml(s.summary)}</div>
+      </div>`
+    )
+    .join('');
+
+  container.innerHTML = `
+    <div class="page-container">
+      <div class="section-header">
+        <div>
+          <h1>Reference Charts & Strategy Guide</h1>
+          <p>Focus on the principles behind each chart instead of memorizing 169 cells. Click any hand to inspect why it belongs there.</p>
+        </div>
+      </div>
+
+      <div class="card-box" style="display:flex;flex-direction:column;gap:14px;">
+        <div class="matrix-controls">
+          <label for="chart-scenario-select" style="font-size:13px;font-weight:700;">Situation:</label>
+          <select id="chart-scenario-select" class="select-input">${scenarioOptions}</select>
+          <div class="legend-row">
+            <span><span class="legend-swatch" style="background:#1e7c52;"></span>Raise / Iso / 3-Bet</span>
+            <span><span class="legend-swatch" style="background:#26608a;"></span>Call / Overlimp</span>
+            <span><span class="legend-swatch" style="background:#1d252e;border:1px solid #455;"></span>Fold</span>
+          </div>
+        </div>
+
+        <div class="principle-callout">
+          <strong>Rule Behind This Chart:</strong> ${escapeHtml(scenario.ruleSummary)}
+        </div>
+
+        <div class="matrix-layout">
+          <div class="matrix-grid" id="starting-hand-matrix">${cellsHtml}</div>
+          <div class="card-box" style="background:var(--bg-card);">
+            <span class="eyebrow">Selected Hand</span>
+            <h2 style="margin:4px 0 6px;">${escapeHtml(flatSelected.notation)} — <span style="color:var(--brass-bright);text-transform:uppercase;">${escapeHtml(flatSelected.primary)}</span></h2>
+            ${flatSelected.acceptable.length ? `<div style="font-size:12.5px;color:#9ad2ff;margin-bottom:8px;">Reasonable alternative: <strong>${escapeHtml(flatSelected.acceptable.join(', '))}</strong></div>` : ''}
+            <p style="font-size:13.5px;line-height:1.5;margin:0 0 10px;">${escapeHtml(flatSelected.explanation)}</p>
+            <div style="font-size:12px;color:var(--text-muted);"><strong>Principle:</strong> ${escapeHtml(flatSelected.principle)}</div>
+          </div>
+        </div>
+      </div>
+
+      <details class="card-box" open>
+        <summary style="cursor:pointer;font-weight:700;font-size:16px;">Postflop Decision Guidelines (Simplified Home-Game Heuristics)</summary>
+        <p style="font-size:12.5px;color:#ffd479;margin:8px 0 12px;">
+          <strong>Important:</strong> These are simplified guidelines for loose-passive home games—not universally optimal solver strategies. Always adjust for board texture, opponent count, and stack depth.
+        </p>
+        <table class="data-table">
+          <thead><tr><th>Hand Category</th><th>Typical Home-Game Baseline</th><th>Why / Key Adjustments</th></tr></thead>
+          <tbody>${postflopRows}</tbody>
+        </table>
+      </details>
+
+      <details class="card-box">
+        <summary style="cursor:pointer;font-weight:700;font-size:16px;">Common Drawing Odds & Rule of 4 and 2</summary>
+        <p style="font-size:13px;color:var(--text-muted);margin:8px 0 12px;">
+          The <strong>Rule of 4 and 2</strong> (multiply clean outs by 4 on the flop, 2 on the turn) is a helpful approximation—but calling a flop bet does <em>not</em> guarantee you see both the turn and river for free if your opponent bets again on the turn.
+        </p>
+        <div style="overflow-x:auto;">
+          <table class="data-table">
+            <thead><tr><th>Draw</th><th>Outs</th><th>Flop → Turn</th><th>Turn → River</th><th>Flop → River</th><th>Rule of 4 / 2</th><th>Caution</th></tr></thead>
+            <tbody>${drawRows}</tbody>
+          </table>
+        </div>
+      </details>
+
+      <details class="card-box">
+        <summary style="cursor:pointer;font-weight:700;font-size:16px;">Pot Odds Reference Table</summary>
+        <p style="font-size:13px;color:var(--text-muted);margin:8px 0 12px;">
+          Formula: <code>Required Equity = Call Amount ÷ (Pot Before Call + Call Amount)</code>. For example, calling 50 into a 150 pot (100 original + 50 bet) risks 50 to contest 200 total → <strong>25% required equity</strong>.
+        </p>
+        <table class="data-table">
+          <thead><tr><th>Opponent Bet</th><th>Example</th><th>Final Pot</th><th>Pot Odds</th><th>Required Equity</th></tr></thead>
+          <tbody>${potOddsRows}</tbody>
+        </table>
+      </details>
+
+      <details class="card-box">
+        <summary style="cursor:pointer;font-weight:700;font-size:16px;">Poker Hand Rankings</summary>
+        <table class="data-table" style="margin-top:10px;">
+          <thead><tr><th>Rank</th><th>Example</th><th>Description</th></tr></thead>
+          <tbody>${rankingsRows}</tbody>
+        </table>
+      </details>
+
+      <details class="card-box">
+        <summary style="cursor:pointer;font-weight:700;font-size:16px;">Poker Terminology & Glossary</summary>
+        <div style="margin-top:8px;">${glossaryHtml}</div>
+      </details>
+
+      <details class="card-box">
+        <summary style="cursor:pointer;font-weight:700;font-size:16px;">Strategy Sources & Further Reading</summary>
+        <div style="margin-top:8px;">${sourcesHtml}</div>
+      </details>
+    </div>
+  `;
+}
+
+/**
+ * Renders Settings & Opponent Profile Customization Modal.
+ */
+export function renderSettingsModal(container, draftSettings) {
+  const presetOptions = Object.values(TABLE_PRESETS)
+    .map((p) => `<option value="${escapeHtml(p.id)}" ${draftSettings.presetId === p.id ? 'selected' : ''}>${escapeHtml(p.name)}</option>`)
+    .join('');
+
+  const presetDesc = TABLE_PRESETS[draftSettings.presetId]?.summary || '';
+
+  const opponentsHtml = draftSettings.opponents
+    .map(
+      (opp, idx) => `
+      <details class="opponent-editor" ${idx === 0 ? 'open' : ''}>
+        <summary style="cursor:pointer;font-weight:700;font-size:14px;">
+          ${escapeHtml(opp.name)} — <span style="color:var(--brass-bright);font-weight:600;">${escapeHtml(opp.archetype)}</span>
+          <span style="color:var(--text-muted);font-size:12px;margin-left:6px;">(VPIP ${Math.round(opp.profile.vpip * 100)}% / PFR ${Math.round(opp.profile.pfr * 100)}%)</span>
+        </summary>
+        <div class="trait-grid">
+          ${TRAIT_METADATA.map((t) => {
+            const val = opp.profile[t.key];
+            return `
+              <div class="trait-row">
+                <div class="trait-row-top">
+                  <span>${escapeHtml(t.label)}</span>
+                  <strong data-trait-val="${idx}-${t.key}">${Math.round(val * 100)}%</strong>
+                </div>
+                <input type="range" min="${t.min}" max="${t.max}" step="${t.step}" value="${val}"
+                  data-opp-idx="${idx}" data-trait-key="${t.key}">
+              </div>
+            `;
+          }).join('')}
+        </div>
+      </details>
+    `
+    )
+    .join('');
+
+  container.innerHTML = `
+    <div class="settings-grid">
+      <div class="field-group">
+        <label for="set-sb">Small Blind</label>
+        <input type="number" id="set-sb" min="1" max="500" value="${draftSettings.smallBlind}">
+      </div>
+      <div class="field-group">
+        <label for="set-bb">Big Blind</label>
+        <input type="number" id="set-bb" min="2" max="1000" value="${draftSettings.bigBlind}">
+      </div>
+      <div class="field-group">
+        <label for="set-stack">Starting Stack (Default 100 BB)</label>
+        <input type="number" id="set-stack" min="20" max="50000" step="10" value="${draftSettings.startingStack}">
+      </div>
+      <div class="field-group">
+        <label for="set-speed">Animation Speed</label>
+        <select id="set-speed">
+          <option value="normal" ${draftSettings.animationSpeed === 'normal' ? 'selected' : ''}>Normal</option>
+          <option value="fast" ${draftSettings.animationSpeed === 'fast' ? 'selected' : ''}>Fast</option>
+          <option value="instant" ${draftSettings.animationSpeed === 'instant' ? 'selected' : ''}>Instant</option>
+        </select>
+      </div>
+    </div>
+
+    <div class="field-group">
+      <label for="set-preset">Table Style Preset</label>
+      <select id="set-preset">${presetOptions}</select>
+      <span style="font-size:12px;color:var(--text-muted);">${escapeHtml(presetDesc)}</span>
+    </div>
+
+    <div style="display:flex;align-items:center;gap:8px;font-size:13px;">
+      <input type="checkbox" id="set-autotopup" ${draftSettings.autoTopUp ? 'checked' : ''}>
+      <label for="set-autotopup">Automatically rebuy busted players to starting stack between hands (keeps table 7-handed)</label>
+    </div>
+
+    <div>
+      <h3 style="margin:4px 0 8px;font-size:15px;">Individual Opponent Profiles (Adjusting sets preset to Custom)</h3>
+      <div style="display:flex;flex-direction:column;gap:8px;">${opponentsHtml}</div>
+    </div>
+  `;
+}
+
+export function renderActionSummaryLine(state) {
+  const last = state.actions[state.actions.length - 1];
+  if (!last) return 'New hand dealt.';
+  if (last.type === 'sb' || last.type === 'bb') return 'Blinds posted — action begins preflop.';
+  const verbMap = {
+    fold: 'folded',
+    check: 'checked',
+    limp: `limped (${last.amount})`,
+    call: `called ${last.amount}`,
+    bet: `bet ${last.toAmount}`,
+    raise: `raised to ${last.toAmount}`,
+    reraise: `reraised to ${last.toAmount}`,
+    allin_bet: `moved all-in (${last.toAmount})`,
+    allin_raise: `moved all-in to ${last.toAmount}`
+  };
+  return `${last.name} (${last.position}) ${verbMap[last.type] || last.type}.`;
+}
+
+export function formatHandRevealLine(player, evalRes, payout) {
+  const cards = formatCards(player.holeCards);
+  const label = evalRes ? ` — ${evalRes.label}` : '';
+  const won = payout > 0 ? ` (+${payout} pot)` : '';
+  return `${player.name} (${player.position}): ${cards}${label}${won}`;
+}
