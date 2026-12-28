@@ -36,7 +36,8 @@ import {
   loadPersistedState,
   savePersistedState,
   createDefaultPersistedState,
-  resetSessionStats
+  resetSessionStats,
+  clearActiveGame
 } from '../js/storage.js';
 import { FOCUSED_DRILLS, buildCuratedScenario, gradeDrillAction, generatePreflopDrillScenario, generatePostflopDrillScenario } from '../js/trainers.js';
 import { breakdownChips } from '../js/ui.js';
@@ -521,4 +522,49 @@ test('Chip stack breakdown follows exact doubling denominations (Red 1 -> Blue 2
     breakdownChips(135, 5).map((s) => [s.color, s.count]),
     [['black', 1], ['yellow', 1], ['blue', 1], ['red', 1]]
   );
+});
+
+test('Active mid-hand game state persists and resumes cleanly through LocalStorage', () => {
+  const mem = new Map();
+  const mockStorage = {
+    getItem: (k) => (mem.has(k) ? mem.get(k) : null),
+    setItem: (k, v) => mem.set(k, String(v))
+  };
+
+  const table = createTableState({ players: make6Players(), smallBlind: 1, bigBlind: 2, startingStack: 200 });
+  let st = startNewHand(table, { rng: createSeededRng(314) });
+  // Take one action mid-hand (UTG calls/limps)
+  st = applyAction(st, { type: 'call' });
+  const savedPot = st.pot;
+  const savedActor = st.actorSeat;
+  const startTotal = st.players.reduce((s, p) => s + p.stack + p.totalBet, 0);
+
+  const persisted = createDefaultPersistedState();
+  persisted.activeGame = { tableState: st, visibleBoardCount: 0, reviewOpen: false, lastReviews: [] };
+  savePersistedState(persisted, mockStorage);
+
+  // Reload from LocalStorage and continue playing the resumed hand to completion
+  const reloaded = loadPersistedState(mockStorage);
+  assert.ok(reloaded.activeGame);
+  let resumed = reloaded.activeGame.tableState;
+  assert.equal(resumed.pot, savedPot);
+  assert.equal(resumed.actorSeat, savedActor);
+
+  const rng = createSeededRng(315);
+  const heroProfile = TABLE_PRESETS.casual_home.opponents()[0].profile;
+  let guard = 0;
+  while (!resumed.handComplete && guard < 120) {
+    guard++;
+    const actor = resumed.players[resumed.actorSeat];
+    const legal = getLegalActions(resumed, actor.seat);
+    const view = getPublicTableView(resumed, actor.seat);
+    const choice = chooseOpponentAction(view, actor.holeCards, legal, actor.profile || heroProfile, rng);
+    resumed = applyAction(resumed, choice);
+  }
+  assert.equal(resumed.handComplete, true);
+  assert.equal(resumed.players.reduce((s, p) => s + p.stack, 0), startTotal);
+
+  const cleared = clearActiveGame(reloaded, mockStorage);
+  assert.equal(cleared.activeGame, null);
+  assert.equal(loadPersistedState(mockStorage).activeGame, null);
 });

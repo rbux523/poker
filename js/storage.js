@@ -26,7 +26,8 @@ export function createDefaultPersistedState() {
   return {
     version: 1,
     settings: createDefaultSettings(),
-    stats: createInitialStatsState()
+    stats: createInitialStatsState(),
+    activeGame: null
   };
 }
 
@@ -67,7 +68,14 @@ export function loadPersistedState(customStorage = null) {
         session: { ...createEmptyBucket(), ...(parsed.stats?.session || {}) },
         lifetime: { ...createEmptyBucket(), ...(parsed.stats?.lifetime || {}) },
         mistakeBank: Array.isArray(parsed.stats?.mistakeBank) ? parsed.stats.mistakeBank : []
-      }
+      },
+      activeGame:
+        parsed.activeGame &&
+        parsed.activeGame.tableState &&
+        Array.isArray(parsed.activeGame.tableState.players) &&
+        parsed.activeGame.tableState.players.length === 6
+          ? parsed.activeGame
+          : null
     };
   } catch {
     return defaults;
@@ -92,6 +100,15 @@ export function resetSessionStats(state, customStorage = null) {
       ...state.stats,
       session: createEmptyBucket()
     }
+  };
+  savePersistedState(next, customStorage);
+  return next;
+}
+
+export function clearActiveGame(state, customStorage = null) {
+  const next = {
+    ...state,
+    activeGame: null
   };
   savePersistedState(next, customStorage);
   return next;

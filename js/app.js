@@ -25,7 +25,8 @@ import {
   savePersistedState,
   createDefaultSettings,
   resetSessionStats,
-  resetAllStats
+  resetAllStats,
+  clearActiveGame
 } from './storage.js';
 import {
   generatePreflopDrillScenario,
@@ -103,16 +104,87 @@ class PokerTrainerApp {
         const list = await res.json();
         if (Array.isArray(list) && list.length > 0) {
           this.avatarCatalog = list;
-          this.persisted.settings.opponents = assignRandomAvatars(
-            this.persisted.settings.opponents,
-            this.avatarCatalog
-          );
-          this.preflopSession = this.createNewPreflopSession();
         }
       }
     } catch {
       // Fallback to built-in names if avatars.json is unavailable
     }
+
+    // Resume saved live game state from LocalStorage if present
+    const saved = this.persisted.activeGame;
+    if (saved && saved.tableState && Array.isArray(saved.tableState.players) && saved.tableState.players.length === 6) {
+      this.tableState = saved.tableState;
+      this.visibleBoardCount = saved.visibleBoardCount ?? this.tableState.board.length;
+      this.watchAfterFold = Boolean(saved.watchAfterFold);
+      this.postFoldRevealOpponents = Boolean(saved.postFoldRevealOpponents);
+      this.postFoldRunoutBoard = saved.postFoldRunoutBoard || null;
+      this.lastReviews = Array.isArray(saved.lastReviews) ? saved.lastReviews : [];
+
+      // Backfill avatars cleanly if resuming an older pre-avatar saved state
+      const needsAvatars = this.tableState.players.some((p) => !p.isHuman && !p.avatar);
+      if (needsAvatars && this.avatarCatalog.length) {
+        const assigned = assignRandomAvatars(this.persisted.settings.opponents, this.avatarCatalog);
+        this.persisted.settings.opponents = assigned;
+        for (let i = 1; i < this.tableState.players.length; i++) {
+          this.tableState.players[i].name = assigned[i - 1].name;
+          this.tableState.players[i].avatar = assigned[i - 1].avatar;
+        }
+      }
+
+      this.renderFullTable();
+      if (this.tableState.handComplete) {
+        if (saved.reviewOpen) {
+          this.renderPostHandReview();
+          this.computeReviewEquitiesAsync(this.tableState.decisionSnapshots);
+        }
+      } else {
+        this.scheduleNextTurn();
+      }
+      return;
+    }
+
+    // Fresh game: randomize 5 distinct character avatars and start Hand #1
+    if (this.avatarCatalog.length) {
+      this.persisted.settings.opponents = assignRandomAvatars(
+        this.persisted.settings.opponents,
+        this.avatarCatalog
+      );
+      this.preflopSession = this.createNewPreflopSession();
+    }
+    this.initTableAndDeal();
+  }
+
+  persistActiveGame() {
+    if (!this.tableState) return;
+    this.persisted.activeGame = {
+      tableState: this.tableState,
+      visibleBoardCount: this.visibleBoardCount,
+      watchAfterFold: this.watchAfterFold,
+      postFoldRevealOpponents: this.postFoldRevealOpponents,
+      postFoldRunoutBoard: this.postFoldRunoutBoard,
+      reviewOpen: !this.el.reviewOverlay.classList.contains('hidden'),
+      lastReviews: this.lastReviews
+    };
+    savePersistedState(this.persisted);
+  }
+
+  fullRestartGame() {
+    if (!confirm('Start a full restart? This resets all chip stacks to starting stacks, resets current session stats, and deals a fresh table with new random opponents. (Lifetime stats are preserved.)')) {
+      return;
+    }
+    this.clearTimers();
+    this.persisted = resetSessionStats(this.persisted);
+    this.persisted = clearActiveGame(this.persisted);
+    if (this.avatarCatalog.length) {
+      this.persisted.settings.opponents = assignRandomAvatars(
+        this.persisted.settings.opponents,
+        this.avatarCatalog
+      );
+      this.preflopSession = this.createNewPreflopSession();
+    }
+    savePersistedState(this.persisted);
+    this.updateTopbarState();
+    this.switchView('table');
     this.initTableAndDeal();
   }
 
@@ -165,6 +237,7 @@ class PokerTrainerApp {
       historyCloseBtn: document.getElementById('history-close-btn'),
       historyDrawer: document.getElementById('history-drawer'),
       historyList: document.getElementById('history-list'),
+      restartGameBtn: document.getElementById('restart-game-btn'),
       settingsOpenBtn: document.getElementById('settings-open-btn'),
       settingsModal: document.getElementById('settings-modal'),
       settingsBody: document.getElementById('settings-body'),
@@ -229,6 +302,7 @@ class PokerTrainerApp {
     this.el.speedToggleBtn.addEventListener('click', () => this.cycleSpeed());
     this.el.historyToggleBtn.addEventListener('click', () => this.el.historyDrawer.classList.toggle('hidden'));
     this.el.historyCloseBtn.addEventListener('click', () => this.el.historyDrawer.classList.add('hidden'));
+    this.el.restartGameBtn.addEventListener('click', () => this.fullRestartGame());
 
     this.el.btnFold.addEventListener('click', () => this.handleHeroAction('fold'));
     this.el.btnCall.addEventListener('click', () => {
@@ -259,10 +333,14 @@ class PokerTrainerApp {
     this.el.btnSkipReview.addEventListener('click', () => this.fastForwardAfterFold());
     this.el.btnOpenReview.addEventListener('click', () => {
       this.el.reviewOverlay.classList.remove('hidden');
+      this.persistActiveGame();
       this.el.reviewOverlay.scrollIntoView({ behavior: 'smooth', block: 'start' });
     });
     this.el.btnDealNext.addEventListener('click', () => this.dealNextHand());
-    this.el.btnReviewClose.addEventListener('click', () => this.el.reviewOverlay.classList.add('hidden'));
+    this.el.btnReviewClose.addEventListener('click', () => {
+      this.el.reviewOverlay.classList.add('hidden');
+      this.persistActiveGame();
+    });
     this.el.btnReviewNext.addEventListener('click', () => this.dealNextHand());
     this.el.btnReviewNextBottom.addEventListener('click', () => this.dealNextHand());
 
@@ -367,6 +445,7 @@ class PokerTrainerApp {
     });
 
     this.renderFullTable();
+    this.persistActiveGame();
     this.scheduleNextTurn();
   }
 
@@ -540,17 +619,20 @@ class PokerTrainerApp {
   handleStateTransition(prevBoardLen) {
     const st = this.tableState;
     const newBoardLen = st.board.length;
+    this.persistActiveGame();
 
     // If Hero just folded and hand isn't over yet, pause and let Hero choose Watch vs Skip to Review
     if (st.heroFolded && !st.handComplete && !this.watchAfterFold) {
       this.visibleBoardCount = newBoardLen;
       this.renderFullTable();
+      this.persistActiveGame();
       return;
     }
 
     // Staged community card reveal (especially 1-by-1 flop animation BEFORE betting begins!)
     if (newBoardLen > prevBoardLen) {
       this.animateBoardReveal(prevBoardLen, newBoardLen, () => {
+        this.persistActiveGame();
         if (st.handComplete) {
           this.onHandCompleted();
         } else {
@@ -656,6 +738,7 @@ class PokerTrainerApp {
 
     // Show post-hand coaching review
     this.renderPostHandReview();
+    this.persistActiveGame();
 
     // Kick off async Web Worker Monte Carlo range equity for each decision snapshot
     this.computeReviewEquitiesAsync(st.decisionSnapshots);
@@ -731,6 +814,7 @@ class PokerTrainerApp {
         this.postFoldRunoutBoard = dealRemainingBoardPreview(this.tableState);
         this.renderFullTable();
         this.renderPostHandReview();
+        this.persistActiveGame();
       });
     }
     const revealOppsBtn = document.getElementById('btn-reveal-opps');
@@ -739,6 +823,7 @@ class PokerTrainerApp {
         this.postFoldRevealOpponents = true;
         this.renderFullTable();
         this.renderPostHandReview();
+        this.persistActiveGame();
       });
     }
 
@@ -1415,6 +1500,7 @@ class PokerTrainerApp {
     savePersistedState(this.persisted);
     this.updateTopbarState();
     this.el.settingsModal.classList.add('hidden');
+    this.persisted = clearActiveGame(this.persisted);
     this.initTableAndDeal();
   }
 }
