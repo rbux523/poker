@@ -400,3 +400,129 @@ export function estimateActualCardsEquity({
     label: 'Equity vs revealed opponent cards (informational only; not used for coaching)'
   };
 }
+
+/**
+ * Computes TV-broadcast style per-player winning odds given ALL active players'
+ * actual hole cards at a historical decision point (POST-HAND REVIEW ONLY!).
+ *
+ * - River (5 board cards): exact deterministic evaluation.
+ * - Turn (4 board cards): exact exhaustive enumeration over all remaining river cards.
+ * - Flop (3 board cards): exact exhaustive enumeration over all remaining turn+river pairs.
+ * - Preflop (0 board cards): Monte Carlo simulation (default 1,200 random runouts).
+ *
+ * NEVER use this output to grade decisions (Section 10: non-results-oriented coaching).
+ */
+export function calculateBroadcastOdds({
+  players = [],
+  board = [],
+  iterations = 1200,
+  seed = null
+}) {
+  const valid = players.filter((p) => p && Array.isArray(p.holeCards) && p.holeCards.length === 2);
+  if (valid.length < 2) return null;
+
+  const n = valid.length;
+  const dead = new Set([...board, ...valid.flatMap((p) => p.holeCards)].map((c) => c.code));
+  const remaining = FULL_DECK.filter((c) => !dead.has(c.code));
+  const needBoard = Math.max(0, 5 - board.length);
+
+  const wins = new Float64Array(n);
+  const ties = new Float64Array(n);
+  const equityShares = new Float64Array(n);
+  const hand7 = new Array(7);
+  const scores = new Float64Array(n);
+  let totalRunouts = 0;
+
+  const scoreRunout = (b0, b1, b2, b3, b4) => {
+    hand7[2] = b0;
+    hand7[3] = b1;
+    hand7[4] = b2;
+    hand7[5] = b3;
+    hand7[6] = b4;
+
+    let best = -1;
+    let bestCount = 0;
+    for (let i = 0; i < n; i++) {
+      hand7[0] = valid[i].holeCards[0];
+      hand7[1] = valid[i].holeCards[1];
+      const s = evaluateScoreFast(hand7);
+      scores[i] = s;
+      if (s > best) {
+        best = s;
+        bestCount = 1;
+      } else if (s === best) {
+        bestCount++;
+      }
+    }
+    const share = 1 / bestCount;
+    for (let i = 0; i < n; i++) {
+      if (scores[i] === best) {
+        equityShares[i] += share;
+        if (bestCount === 1) wins[i] += 1;
+        else ties[i] += 1;
+      }
+    }
+    totalRunouts++;
+  };
+
+  let exact = false;
+  if (needBoard === 0) {
+    exact = true;
+    scoreRunout(board[0], board[1], board[2], board[3], board[4]);
+  } else if (needBoard === 1) {
+    exact = true;
+    for (let i = 0; i < remaining.length; i++) {
+      scoreRunout(board[0], board[1], board[2], board[3], remaining[i]);
+    }
+  } else if (needBoard === 2) {
+    exact = true;
+    for (let i = 0; i < remaining.length; i++) {
+      for (let j = i + 1; j < remaining.length; j++) {
+        scoreRunout(board[0], board[1], board[2], remaining[i], remaining[j]);
+      }
+    }
+  } else {
+    // Preflop (or <3 board cards): fast Fisher-Yates partial sample per iteration
+    const rng = seed !== null ? createSeededRng(seed) : null;
+    const pool = remaining.slice();
+    const m = pool.length;
+    for (let iter = 0; iter < iterations; iter++) {
+      for (let k = 0; k < needBoard; k++) {
+        const swapIdx = k + randomInt(m - k, rng);
+        const tmp = pool[k];
+        pool[k] = pool[swapIdx];
+        pool[swapIdx] = tmp;
+      }
+      const b = board.length === 0
+        ? [pool[0], pool[1], pool[2], pool[3], pool[4]]
+        : [...board, ...pool.slice(0, needBoard)];
+      scoreRunout(b[0], b[1], b[2], b[3], b[4]);
+    }
+  }
+
+  const denom = Math.max(1, totalRunouts);
+  const results = valid.map((p, i) => ({
+    seat: p.seat,
+    name: p.name,
+    position: p.position || '',
+    isHuman: Boolean(p.isHuman),
+    foldedLater: Boolean(p.foldedLater),
+    holeCards: p.holeCards,
+    winPct: Number(((wins[i] / denom) * 100).toFixed(1)),
+    tiePct: Number(((ties[i] / denom) * 100).toFixed(1)),
+    equityPct: Number(((equityShares[i] / denom) * 100).toFixed(1))
+  }));
+
+  // Keep Hero on top, then sort opponents by highest equity descending
+  results.sort((a, b) => {
+    if (a.isHuman !== b.isHuman) return a.isHuman ? -1 : 1;
+    return b.equityPct - a.equityPct;
+  });
+
+  return {
+    exact,
+    samples: totalRunouts,
+    mode: 'broadcast_revealed',
+    players: results
+  };
+}

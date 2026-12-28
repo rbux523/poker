@@ -297,9 +297,50 @@ export function renderSidePots(container, state) {
 }
 
 /**
+ * Renders the ESPN/WSOP-style TV Broadcast Odds breakdown for a completed hand's
+ * decision point (strictly post-hand reveal; never used to grade coaching).
+ */
+export function renderBroadcastOddsHtml(broadcast) {
+  if (!broadcast || !broadcast.players?.length) return '';
+  const maxEq = Math.max(...broadcast.players.map((p) => p.equityPct));
+  const methodLabel = broadcast.exact
+    ? `Exact (${broadcast.samples.toLocaleString()} runout${broadcast.samples === 1 ? '' : 's'})`
+    : `~${broadcast.samples.toLocaleString()} runouts`;
+
+  const rowsHtml = broadcast.players
+    .map((p) => {
+      const isLeader = p.equityPct === maxEq && maxEq > 0;
+      const cardsHtml = (p.holeCards || []).map((c) => renderCardHtml(c, { size: 'xs' })).join('');
+      const metaBits = [p.position, p.foldedLater ? 'folded later' : ''].filter(Boolean).join(' · ');
+      const tieTip = p.tiePct >= 0.5 ? `Win ${p.winPct}% · Tie ${p.tiePct}%` : `Win ${p.winPct}%`;
+      return `
+        <div class="broadcast-row ${p.isHuman ? 'is-hero' : ''} ${isLeader ? 'is-leader' : ''}" title="${escapeHtml(tieTip)}">
+          <div class="broadcast-who">
+            <span class="broadcast-name">${escapeHtml(p.name)}</span>
+            <span class="broadcast-meta">${escapeHtml(metaBits)}</span>
+          </div>
+          <div class="broadcast-cards">${cardsHtml}</div>
+          <div class="broadcast-bar-track" aria-hidden="true">
+            <div class="broadcast-bar-fill" style="width:${Math.max(2, Math.min(100, p.equityPct))}%;"></div>
+          </div>
+          <span class="broadcast-pct">${p.equityPct.toFixed(1)}%</span>
+        </div>`;
+    })
+    .join('');
+
+  return `
+    <div class="broadcast-header">
+      <span class="broadcast-title">TV Broadcast Odds · ${escapeHtml(methodLabel)}</span>
+      <span class="broadcast-note">Actual cards revealed post-hand (not used for coaching grade)</span>
+    </div>
+    <div class="broadcast-rows">${rowsHtml}</div>
+  `;
+}
+
+/**
  * Renders chronological post-hand coaching review (Section 9 & 10).
  */
-export function renderDecisionCardHtml(review, { showActualEquityNote = null } = {}) {
+export function renderDecisionCardHtml(review, { showActualEquityNote = null, broadcastOdds = null, showBroadcastSlot = false } = {}) {
   const grade = review.assessment;
   const meta = review.assessmentMeta;
   const heroCardsHtml = (review.heroCards || []).map((c) => renderCardHtml(c, { size: 'sm' })).join('');
@@ -375,6 +416,12 @@ export function renderDecisionCardHtml(review, { showActualEquityNote = null } =
     )
     .join('');
 
+  const broadcastSectionHtml = broadcastOdds
+    ? `<div class="broadcast-panel" data-broadcast-slot="${review.decisionIndex}">${renderBroadcastOddsHtml(broadcastOdds)}</div>`
+    : showBroadcastSlot
+      ? `<div class="broadcast-panel" data-broadcast-slot="${review.decisionIndex}"><div class="broadcast-header"><span class="broadcast-title">TV Broadcast Odds</span><span class="broadcast-note">Calculating exact runout odds…</span></div></div>`
+      : '';
+
   return `
     <article class="decision-card grade-${escapeHtml(grade)}">
       <div class="decision-top">
@@ -418,6 +465,7 @@ export function renderDecisionCardHtml(review, { showActualEquityNote = null } =
       ${dirtyListHtml}
 
       <div class="math-grid">${mathChips.join('')}</div>
+      ${broadcastSectionHtml}
       ${showActualEquityNote ? `<div style="font-size:12px;color:var(--text-dim);">${escapeHtml(showActualEquityNote)}</div>` : ''}
       ${sourcesHtml ? `<div class="source-links">${sourcesHtml}</div>` : ''}
     </article>

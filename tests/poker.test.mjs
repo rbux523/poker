@@ -29,7 +29,7 @@ import {
   applyAction,
   getPublicTableView
 } from '../js/engine.js';
-import { calculatePotOdds, estimateRangeEquity } from '../js/equity.js';
+import { calculatePotOdds, estimateRangeEquity, calculateBroadcastOdds } from '../js/equity.js';
 import { TABLE_PRESETS, chooseOpponentAction, assignRandomAvatars, assignRandomTableAvatars } from '../js/opponents.js';
 import { evaluateDecision } from '../js/coaching.js';
 import { createInitialStatsState, recordCompletedHand, summarizeStats, attachHandLogEquities } from '../js/stats.js';
@@ -41,7 +41,7 @@ import {
   clearActiveGame
 } from '../js/storage.js';
 import { FOCUSED_DRILLS, buildCuratedScenario, gradeDrillAction, generatePreflopDrillScenario, generatePostflopDrillScenario } from '../js/trainers.js';
-import { breakdownChips, collectPlayedChips, buildAiHandSummary, buildAiSessionSummary } from '../js/ui.js';
+import { breakdownChips, collectPlayedChips, buildAiHandSummary, buildAiSessionSummary, renderBroadcastOddsHtml } from '../js/ui.js';
 
 function make6Players(stacks = [200, 200, 200, 200, 200, 200]) {
   const opps = TABLE_PRESETS.casual_home.opponents();
@@ -1752,4 +1752,87 @@ test('Postflop bet sizing is evaluated separately from betting action and uses e
   assert.equal(normalBetRev.actionAssessment, 'good');
   assert.equal(normalBetRev.sizingFeedback.verdict, 'good');
   assert.equal(normalBetRev.assessment, 'good');
+});
+
+test('Post-hand TV Broadcast Odds computes exact flop/turn/river odds and multiway preflop odds summing to 100%', () => {
+  // 1. Exact river (5 board cards): winner 100%, loser 0%
+  const riverWin = calculateBroadcastOdds({
+    players: [
+      { seat: 0, name: 'You', position: 'BTN', isHuman: true, holeCards: parseCards('As Ah') },
+      { seat: 1, name: 'Marcus', position: 'CO', isHuman: false, holeCards: parseCards('Ks Kh') }
+    ],
+    board: parseCards('Qd 9c 6s 3d 2h')
+  });
+  assert.equal(riverWin.exact, true);
+  assert.equal(riverWin.samples, 1);
+  assert.equal(riverWin.players[0].equityPct, 100);
+  assert.equal(riverWin.players[1].equityPct, 0);
+
+  // Exact river chop: 50% / 50%
+  const riverChop = calculateBroadcastOdds({
+    players: [
+      { seat: 0, name: 'You', position: 'BTN', isHuman: true, holeCards: parseCards('As 4h') },
+      { seat: 1, name: 'Marcus', position: 'CO', isHuman: false, holeCards: parseCards('Ad 3h') }
+    ],
+    board: parseCards('Kc Qd Jc Tc 9s')
+  });
+  assert.equal(riverChop.exact, true);
+  assert.equal(riverChop.players[0].equityPct, 50);
+  assert.equal(riverChop.players[1].equityPct, 50);
+  assert.equal(riverChop.players[0].tiePct, 100);
+
+  // 2. Exact turn (4 board cards): pure 9-out flush draw vs top pair (44 unseen cards -> exact 9/44 = 20.5% vs 35/44 = 79.5%)
+  const turnOdds = calculateBroadcastOdds({
+    players: [
+      { seat: 0, name: 'You', position: 'BTN', isHuman: true, holeCards: parseCards('9s 8s') },
+      { seat: 1, name: 'Marcus', position: 'BB', isHuman: false, holeCards: parseCards('Kd Qc') }
+    ],
+    board: parseCards('Ks 5s 2d 3h')
+  });
+  assert.equal(turnOdds.exact, true);
+  assert.equal(turnOdds.samples, 44);
+  // 9 spades (minus Ks, 5s, 9s, 8s = 9 remaining spades) win, 35 non-spades lose (8/9 pair still loses to KQ!)
+  // Wait: check if 9s 8s hits 9 or 8 -> KQ still wins! Only the 9 remaining spades win = 9/44 = 20.5%!
+  assert.equal(turnOdds.players[0].equityPct, 20.5);
+  assert.equal(turnOdds.players[1].equityPct, 79.5);
+
+  // 3. Exact flop (3 board cards, 3-way): exhaustive enumeration C(43, 2) = 903 runouts, equities sum to ~100%
+  const flopOdds = calculateBroadcastOdds({
+    players: [
+      { seat: 0, name: 'You', position: 'BTN', isHuman: true, holeCards: parseCards('As Ah') },
+      { seat: 1, name: 'Marcus', position: 'CO', isHuman: false, holeCards: parseCards('Ks Kh') },
+      { seat: 2, name: 'Devon', position: 'BB', isHuman: false, holeCards: parseCards('7d 6d') }
+    ],
+    board: parseCards('Qc 9d 2d')
+  });
+  assert.equal(flopOdds.exact, true);
+  assert.equal(flopOdds.samples, 903);
+  const flopSum = flopOdds.players.reduce((s, p) => s + p.equityPct, 0);
+  assert.ok(Math.abs(flopSum - 100) <= 0.3, `Flop equities should sum to ~100%, got ${flopSum}`);
+  assert.ok(flopOdds.players[0].equityPct > 50, 'AA should lead on Qc 9d 2d vs KK and flush draw');
+
+  // 4. Preflop 3-way Monte Carlo: AA strongly favored over KK and 72o, equities sum to ~100%
+  const preOdds = calculateBroadcastOdds({
+    players: [
+      { seat: 0, name: 'You', position: 'BTN', isHuman: true, holeCards: parseCards('As Ah') },
+      { seat: 1, name: 'Marcus', position: 'CO', isHuman: false, holeCards: parseCards('Ks Kh') },
+      { seat: 2, name: 'Devon', position: 'BB', isHuman: false, holeCards: parseCards('7c 2d') }
+    ],
+    board: [],
+    iterations: 1200,
+    seed: 42
+  });
+  assert.equal(preOdds.exact, false);
+  assert.equal(preOdds.samples, 1200);
+  const preSum = preOdds.players.reduce((s, p) => s + p.equityPct, 0);
+  assert.ok(Math.abs(preSum - 100) <= 0.3, `Preflop equities should sum to ~100%, got ${preSum}`);
+  assert.ok(preOdds.players[0].equityPct >= 65, `AA 3-way vs KK & 72o should be ~70-75%, got ${preOdds.players[0].equityPct}%`);
+
+  // 5. HTML renderer displays player names, cards, exact label, and non-coaching-grade disclaimer
+  const html = renderBroadcastOddsHtml(turnOdds);
+  assert.ok(html.includes('TV Broadcast Odds'));
+  assert.ok(html.includes('Exact (44 runouts)'));
+  assert.ok(html.includes('20.5%'));
+  assert.ok(html.includes('79.5%'));
+  assert.ok(html.includes('not used for coaching grade'));
 });

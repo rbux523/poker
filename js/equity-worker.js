@@ -2,7 +2,7 @@
  * Web Worker for asynchronous Monte Carlo equity estimation so the UI never blocks.
  */
 
-import { estimateRangeEquity, estimateActualCardsEquity } from './equity.js';
+import { estimateRangeEquity, estimateActualCardsEquity, calculateBroadcastOdds } from './equity.js';
 
 self.onmessage = (event) => {
   const { id, task, payload } = event.data || {};
@@ -16,6 +16,11 @@ self.onmessage = (event) => {
       result = (payload.items || []).map((item) => ({
         key: item.key,
         ...estimateRangeEquity(item)
+      }));
+    } else if (task === 'batchBroadcastOdds') {
+      result = (payload.items || []).map((item) => ({
+        key: item.key,
+        data: calculateBroadcastOdds(item)
       }));
     }
     self.postMessage({ id, ok: true, result });

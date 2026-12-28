@@ -17,7 +17,7 @@ import {
 } from './engine.js';
 import { evaluateBestHand } from './evaluator.js';
 import { chooseOpponentAction, TABLE_PRESETS, cloneOpponents, assignRandomTableAvatars } from './opponents.js';
-import { estimateRangeEquity, estimateActualCardsEquity, buildDeterministicEquitySeed } from './equity.js';
+import { estimateRangeEquity, estimateActualCardsEquity, calculateBroadcastOdds, buildDeterministicEquitySeed } from './equity.js';
 import { evaluateHandDecisions } from './coaching.js';
 import { recordCompletedHand, recordDrillDecision, attachHandLogEquities } from './stats.js';
 import {
@@ -43,6 +43,7 @@ import {
   renderTableSeats,
   renderBoardCards,
   renderSidePots,
+  renderBroadcastOddsHtml,
   renderDecisionCardHtml,
   renderStatsView,
   renderReferenceView,
@@ -77,6 +78,7 @@ class PokerTrainerApp {
     this.postFoldRunoutBoard = null;
     this.lastReviews = [];
     this.lastEquityMap = {};
+    this.lastBroadcastMap = {};
     this.latestAiSummaryText = '';
 
     // Secondary trainer state
@@ -301,6 +303,9 @@ class PokerTrainerApp {
       if (task === 'actualEquity') return estimateActualCardsEquity(payload);
       if (task === 'batchRangeEquity') {
         return (payload.items || []).map((item) => ({ key: item.key, ...estimateRangeEquity(item) }));
+      }
+      if (task === 'batchBroadcastOdds') {
+        return (payload.items || []).map((item) => ({ key: item.key, data: calculateBroadcastOdds(item) }));
       }
       return null;
     });
@@ -547,6 +552,7 @@ class PokerTrainerApp {
     this.postFoldRunoutBoard = null;
     this.lastReviews = [];
     this.lastEquityMap = {};
+    this.lastBroadcastMap = {};
     this.latestAiSummaryText = '';
     this.visibleBoardCount = 0;
     this.el.reviewOverlay.classList.add('hidden');
@@ -1024,7 +1030,12 @@ class PokerTrainerApp {
       this.el.reviewDecisions.innerHTML = '<div class="card-box">No voluntary decisions were required from you in this hand.</div>';
     } else {
       this.el.reviewDecisions.innerHTML = this.lastReviews
-        .map((rev) => renderDecisionCardHtml(rev))
+        .map((rev) =>
+          renderDecisionCardHtml(rev, {
+            broadcastOdds: this.lastBroadcastMap[rev.decisionIndex] || null,
+            showBroadcastSlot: true
+          })
+        )
         .join('');
     }
 
@@ -1073,25 +1084,49 @@ class PokerTrainerApp {
       attachHandLogEquities(this.persisted.stats, handNum, this.lastEquityMap);
       savePersistedState(this.persisted);
 
-      // Optional informational-only revealed-cards equity footnote if hand went to showdown
+      // Post-hand TV Broadcast Odds: show EVERY active player's actual cards & exact/MC win %
+      // at each decision point (strictly post-hand reveal — never used for coaching grades!)
       const st = this.tableState;
-      if (st.showdown && !st.showdown.uncontested && !st.heroFolded && st.board.length === 5) {
-        const oppHands = st.players
-          .filter((p) => !p.isHuman && !p.folded && p.holeCards.length === 2)
-          .map((p) => p.holeCards);
-        if (oppHands.length && snapshots.length) {
-          const firstFlopSnap = snapshots.find((s) => s.street === 'flop') || snapshots[0];
-          const actual = await this.runEquityTask('actualEquity', {
-            heroCards: firstFlopSnap.heroCards,
-            opponentHands: oppHands,
-            board: firstFlopSnap.board,
-            iterations: 350
-          });
-          if (actual && this.tableState?.handNumber === handNum) {
-            const note = document.createElement('div');
-            note.style.cssText = 'font-size:12px;color:var(--text-dim);margin-top:6px;';
-            note.textContent = `Post-hand curiosity (NOT used to grade decisions): On ${firstFlopSnap.street}, your hand had ~${actual.equityPct}% equity against opponents’ actual revealed hole cards.`;
-            this.el.reviewOutcomeBanner.appendChild(note);
+      if (st && st.handComplete) {
+        const broadcastItems = snapshots
+          .map((snap) => {
+            const activeSeats = [snap.heroSeat, ...(snap.opponentsInHand || []).map((o) => o.seat)];
+            const seen = new Set();
+            const activePlayers = [];
+            for (const sId of activeSeats) {
+              if (seen.has(sId)) continue;
+              seen.add(sId);
+              const pl = st.players[sId];
+              if (!pl || !pl.holeCards || pl.holeCards.length !== 2) continue;
+              activePlayers.push({
+                seat: pl.seat,
+                name: pl.name,
+                position: pl.position,
+                isHuman: pl.isHuman,
+                foldedLater: Boolean(pl.folded),
+                holeCards: pl.holeCards
+              });
+            }
+            return {
+              key: snap.decisionIndex,
+              players: activePlayers,
+              board: snap.board,
+              iterations: 1200,
+              seed: buildDeterministicEquitySeed(snap)
+            };
+          })
+          .filter((item) => item.players.length >= 2);
+
+        if (broadcastItems.length) {
+          const broadcastResults = await this.runEquityTask('batchBroadcastOdds', { items: broadcastItems });
+          if (!this.tableState || this.tableState.handNumber !== handNum) return;
+          for (const entry of broadcastResults || []) {
+            if (!entry.data) continue;
+            this.lastBroadcastMap[entry.key] = entry.data;
+            const slot = this.el.reviewDecisions.querySelector(`[data-broadcast-slot="${entry.key}"]`);
+            if (slot) {
+              slot.innerHTML = renderBroadcastOddsHtml(entry.data);
+            }
           }
         }
       }
