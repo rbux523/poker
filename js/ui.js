@@ -1031,8 +1031,8 @@ export function renderFinishGameSummary(container, { sessionStats, tableState, b
 
   const topLeak = s.topMistakes[0] || null;
   const biggestWon = s.biggestPotWon
-    ? `<div class="h-val">${formatMoney(s.biggestPotWon.amount)}</div>
-       <div class="h-sub">Hand #${s.biggestPotWon.handNumber} · ${escapeHtml(s.biggestPotWon.holeCards || '')} (${escapeHtml(s.biggestPotWon.handLabel)})</div>`
+    ? `<div class="h-val">${formatMoney(s.biggestPotWon.amount)} <span style="font-size:12px;font-weight:600;color:var(--good);">(net ${formatMoney(s.biggestPotWon.net ?? 0, { signed: true })})</span></div>
+       <div class="h-sub">Gross pot · Hand #${s.biggestPotWon.handNumber} · ${escapeHtml(s.biggestPotWon.holeCards || '')} (${escapeHtml(s.biggestPotWon.handLabel)})</div>`
     : `<div class="h-val">—</div><div class="h-sub">No pots won yet</div>`;
 
   const biggestLost = s.biggestPotLost
@@ -1048,9 +1048,9 @@ export function renderFinishGameSummary(container, { sessionStats, tableState, b
   container.innerHTML = `
     <div class="finish-hero-strip">
       <div style="display:flex;align-items:center;gap:14px;">
-        <div class="finish-grade-badge" title="Process grade based on decision accuracy">${escapeHtml(s.decisionGrade)}</div>
+        <div class="finish-grade-badge" title="Heuristic process grade from training rubric (not solver-verified EV)">${escapeHtml(s.decisionGrade)}</div>
         <div>
-          <div style="font-size:12px;color:var(--brass-bright);font-weight:700;text-transform:uppercase;letter-spacing:0.06em;">Process Grade · ${escapeHtml(s.playstyleLabel)}</div>
+          <div style="font-size:12px;color:var(--brass-bright);font-weight:700;text-transform:uppercase;letter-spacing:0.06em;">Heuristic Process Grade · ${escapeHtml(s.playstyleLabel)}</div>
           <div style="font-size:18px;font-weight:800;margin-top:2px;">
             ${s.handsPlayed} Hand${s.handsPlayed === 1 ? '' : 's'} Played · ${s.handsWon} Won (${s.winPct}%) · ${s.accuracyPct}% Decision Accuracy
           </div>
@@ -1136,13 +1136,13 @@ export function buildAiSessionSummary({
     '',
     '## Session Overview',
     `- Hands Played: ${s.handsPlayed} | Hands Won: ${s.handsWon} (${s.winPct}%)`,
-    `- Decision Accuracy: ${s.accuracyPct}% unweighted (${s.accurateDecisions}/${s.totalDecisions}) | Impact-Weighted Score: ${s.impactWeightedPct}%${s.bigPotDecisions ? ` | Big-Pot Accuracy: ${s.bigPotAccurate}/${s.bigPotDecisions} (${s.bigPotAccuracyPct}%)` : ''} | Process Grade: ${s.decisionGrade}`,
+    `- Heuristic Decision Accuracy: ${s.accuracyPct}% unweighted (${s.accurateDecisions}/${s.totalDecisions}) | Impact-Weighted Score: ${s.impactWeightedPct}%${s.bigPotDecisions ? ` | Big-Pot Accuracy: ${s.bigPotAccurate}/${s.bigPotDecisions} (${s.bigPotAccuracyPct}%)` : ''} | Heuristic Process Grade: ${s.decisionGrade} (training rubric estimate, not solver-verified EV)`,
     `- Net Result: ${formatMoney(s.netChips, { signed: true })} (${bbPer100 >= 0 ? '+' : ''}${bbPer100} BB/100) | Ending Stack: ${formatMoney(hero?.stack ?? startingStack)}${hero?.rebuys ? ` (${hero.rebuys} rebuy${hero.rebuys > 1 ? 's' : ''})` : ''}`,
     `- Playstyle: ${s.playstyleLabel} | VPIP: ${s.vpipPct}% | PFR: ${s.pfrPct}% | Flops Seen: ${s.flopsSeenPct}%`,
     `- Preflop Fold Rate: ${s.actualPreflopFoldPct}% vs ${s.recommendedPreflopFoldPct}% recommended for the exact hands/positions dealt`,
     `- Contextual Discipline Note: ${s.foldContextNote}`,
     `- Showdowns Won: ${s.showdownsWon}/${s.showdownsReached} (${s.showdownWinPct}%) | Longest Win Streak: ${s.longestWinStreak} | Peak Stack: ${formatMoney(s.peakStack ?? startingStack)}`,
-    s.biggestPotWon ? `- Biggest Pot Won: ${formatMoney(s.biggestPotWon.amount)} (Hand #${s.biggestPotWon.handNumber}, ${s.biggestPotWon.holeCards}, ${s.biggestPotWon.handLabel})` : '- Biggest Pot Won: None',
+    s.biggestPotWon ? `- Biggest Pot Won: ${formatMoney(s.biggestPotWon.amount)} gross (net ${formatMoney(s.biggestPotWon.net ?? 0, { signed: true })}, Hand #${s.biggestPotWon.handNumber}, ${s.biggestPotWon.holeCards}, ${s.biggestPotWon.handLabel})` : '- Biggest Pot Won: None',
     s.biggestPotLost ? `- Biggest Pot Lost: ${formatMoney(-s.biggestPotLost.loss, { signed: true })} (Hand #${s.biggestPotLost.handNumber}, ${s.biggestPotLost.holeCards})` : '- Biggest Pot Lost: None',
     s.bestHandMade ? `- Best Hand Made: ${s.bestHandMade.label} (Hand #${s.bestHandMade.handNumber}, ${s.bestHandMade.holeCards})` : '- Best Hand Made: None',
     '',

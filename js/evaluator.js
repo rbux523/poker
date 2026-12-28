@@ -414,6 +414,7 @@ export function classifyMadeHand(holeCards, board) {
   let strengthTier = 'weak'; // 'monster' | 'strong' | 'medium' | 'marginal' | 'weak'
   let boardOnlyNote = null;
   let isSharedBoardTwoPair = false;
+  let isCounterfeitedTwoPair = false;
 
   if (boardPlays) {
     boardOnlyNote = `The ${best.label.toLowerCase()} is entirely on the board ("playing the board"); every remaining player has at least this hand.`;
@@ -428,9 +429,43 @@ export function classifyMadeHand(holeCards, board) {
     subType = 'quads';
     strengthTier = boardPlays ? 'marginal' : 'monster';
   } else if (best.category === 6) {
-    detailedCategory = 'Full House';
-    subType = 'full_house';
-    strengthTier = boardPlays ? 'weak' : 'monster';
+    const tripRank = best.tiebreakers[0];
+    const pairRank = best.tiebreakers[1];
+    const boardTripCount = boardRankCounts.get(tripRank) || 0;
+    const boardPairRanks = [...boardRankCounts.entries()].filter(([, cnt]) => cnt >= 2).map(([r]) => r).sort((a, b) => b - a);
+    const highestBoardRank = uniqueBoardRanks[0] || 0;
+
+    if (boardPlays) {
+      detailedCategory = 'Board Full House (Playing the Board)';
+      subType = 'board_full_house';
+      strengthTier = 'weak';
+      boardOnlyNote = 'The full house is entirely on the community board; any player with a higher pocket pair or matching higher card beats you.';
+    } else if (boardTripCount >= 3) {
+      // Trips are ENTIRELY on the board (e.g., KTs on 2-T-2-2): vulnerable to higher pocket pairs and quads!
+      if (pairRank === 14) {
+        detailedCategory = 'Strong Full House (Aces over Board Trips)';
+        subType = 'strong_full_house';
+        strengthTier = 'monster';
+      } else {
+        detailedCategory = 'Vulnerable Full House (Pair + Board Trips)';
+        subType = 'vulnerable_board_trips_full_house';
+        strengthTier = 'medium';
+        boardOnlyNote = `The three of a kind is on the community board. Any higher pocket pair makes a bigger full house, any matching board-trip card makes four of a kind, and another ${RANK_CHARS[pairRank]} chops.`;
+      }
+    } else if (boardPairRanks.length >= 1 && tripRank < boardPairRanks[0]) {
+      // Underfull: Hero's trips are lower than a higher paired rank on board (e.g., 55 on K-K-5)
+      detailedCategory = 'Vulnerable Underfull (Full House)';
+      subType = 'underfull';
+      strengthTier = 'strong';
+    } else if (tripRank === highestBoardRank && (isPocketPair || pairRank >= (uniqueBoardRanks[1] || 0))) {
+      detailedCategory = 'Nut / Top Full House';
+      subType = 'nut_full_house';
+      strengthTier = 'monster';
+    } else {
+      detailedCategory = 'Full House';
+      subType = 'full_house';
+      strengthTier = 'monster';
+    }
   } else if (best.category === 5) {
     const flushSuit = best.bestFive[0].suit;
     const heroFlushCards = holeCards.filter((c) => c.suit === flushSuit).sort((a, b) => b.rank - a.rank);
@@ -457,9 +492,14 @@ export function classifyMadeHand(holeCards, board) {
       strengthTier = 'weak';
       boardOnlyNote = 'The straight is entirely on the community board; you are at best chopping unless you hold a higher straight card.';
     } else {
-      detailedCategory = 'Straight';
-      subType = 'straight';
-      strengthTier = 'monster';
+      const heroStraightHi = best.tiebreakers[0];
+      // Check if a higher straight is possible with 2 unseen cards on this board
+      const texStraight = analyzeBoardTexture(board);
+      const maxBoardRank = uniqueBoardRanks[0] || 0;
+      const isVulnerableStraight = texStraight.fourToStraight && heroStraightHi <= maxBoardRank;
+      detailedCategory = isVulnerableStraight ? 'Low-End Straight' : 'Straight';
+      subType = isVulnerableStraight ? 'vulnerable_straight' : 'straight';
+      strengthTier = isVulnerableStraight ? 'medium' : 'monster';
     }
   } else if (best.category === 3) {
     const tripRank = best.tiebreakers[0];
@@ -504,6 +544,10 @@ export function classifyMadeHand(holeCards, board) {
       // One pair is on the board, hero made the other pair — rank Hero's pair against ALL board ranks!
       isSharedBoardTwoPair = true;
       const heroPairRank = hiOnBoard ? loPair : hiPair;
+      // Detect counterfeited two pair: hero paired BOTH hole cards with the board, but a higher board pair knocked out the lower one!
+      if (!isPocketPair && boardRankCounts.has(h1.rank) && boardRankCounts.has(h2.rank) && hiOnBoard) {
+        isCounterfeitedTwoPair = true;
+      }
       if (isPocketPair) {
         if (h1.rank > uniqueBoardRanks[0]) {
           detailedCategory = 'Two Pair (Overpair + Board Pair)';
@@ -526,17 +570,26 @@ export function classifyMadeHand(holeCards, board) {
           subType = 'top_pair_board_pair';
           strengthTier = 'strong';
         } else if (pairIdx === 1) {
-          detailedCategory = 'Two Pair (Second Pair + Board Pair)';
+          detailedCategory = isCounterfeitedTwoPair
+            ? 'Counterfeited Two Pair (Second Pair + Board Pair)'
+            : 'Two Pair (Second Pair + Board Pair)';
           subType = 'second_pair_board_pair';
           strengthTier = 'medium';
         } else if (pairIdx === lastIdx) {
-          detailedCategory = 'Two Pair (Bottom Pair + Board Pair)';
+          detailedCategory = isCounterfeitedTwoPair
+            ? 'Counterfeited Two Pair (Bottom Pair + Board Pair)'
+            : 'Two Pair (Bottom Pair + Board Pair)';
           subType = 'low_pair_board_pair';
           strengthTier = 'marginal';
         } else {
-          detailedCategory = 'Two Pair (Third Pair + Board Pair)';
+          detailedCategory = isCounterfeitedTwoPair
+            ? 'Counterfeited Two Pair (Third Pair + Board Pair)'
+            : 'Two Pair (Third Pair + Board Pair)';
           subType = 'low_pair_board_pair';
           strengthTier = 'marginal';
+        }
+        if (isCounterfeitedTwoPair) {
+          boardOnlyNote = 'Your original two pair was counterfeited by the higher pair on the board; you now play the board pair plus only your higher hole-card pair.';
         }
       }
     } else {
@@ -620,6 +673,7 @@ export function classifyMadeHand(holeCards, board) {
     usesHeroCount,
     boardPlays,
     isSharedBoardTwoPair,
+    isCounterfeitedTwoPair,
     boardOnlyNote
   };
 }

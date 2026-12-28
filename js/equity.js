@@ -95,8 +95,9 @@ export function scoreStartingHand(c1, c2) {
     }
   }
 
-  // Broadways synergy
+  // Broadways synergy & Ace-King nut-blocker/4-bet-5-bet priority (AKs > QQ > AKo > JJ)
   if (hi >= 12 && lo >= 10) score += 4;
+  if (hi === 14 && lo === 13) score += 6;
   // Dominated weak offsuit Ace / King penalty
   if (hi === 14 && !suited && lo <= 8) score -= 5;
   if (hi === 13 && !suited && lo <= 8) score -= 4;
@@ -116,12 +117,12 @@ export function estimateOpponentRangePercent(opponent, preflopActionType = 'call
   const level = betLevel ?? opponent?.preflopBetLevel ?? null;
 
   if (level >= 5 && (preflopActionType === 'reraise' || preflopActionType === 'allin_raise')) {
-    // 5-bet+ range: ultra-narrow top premiums (approx. KK+, AKs, QQ, AKo — ~2.5-5.5%)
-    return Math.max(0.024, Math.min(0.06, pfr * 0.45 + 0.018));
+    // 5-bet+ range: ultra-narrow top premiums (passive 2-4% PFR players are heavily weighted to AA/KK/AKs -> ~1.6-2.4%)
+    return Math.max(0.015, Math.min(0.045, pfr * 0.30 + 0.008));
   }
   if (level === 4 && (preflopActionType === 'reraise' || preflopActionType === 'allin_raise')) {
-    // 4-bet range: narrow premium range (approx. QQ+, AK, JJ — ~3.5-8.5%)
-    return Math.max(0.035, Math.min(0.09, pfr * 0.55 + 0.025));
+    // 4-bet range: narrow premium range (approx. QQ+, AK — ~2.5-7%)
+    return Math.max(0.025, Math.min(0.075, pfr * 0.45 + 0.015));
   }
   if (preflopActionType === 'reraise' || preflopActionType === 'allin_raise') {
     // 3-bet range: strong linear/premium range (~4.5-16%)
@@ -293,6 +294,9 @@ function postflopActionLikelihood(bucket, {
   facingRaise = false,
   heroRaisedPriorStreet = false,
   boardFlushPossible = false,
+  boardFourToFlush = false,
+  boardFourToStraight = false,
+  boardHasTrips = false,
   profile = null
 }) {
   const bluffFreq = profile?.bluffFreq ?? 0.08;
@@ -351,24 +355,71 @@ function postflopActionLikelihood(bucket, {
       return committedTable[bucket] ?? 0.15;
     }
 
+    // Extreme board textures (4-flush, 4-straight, tripled board) heavily polarize passive betting ranges!
+    if (boardFourToFlush && isHeavy) {
+      const fourFlushBet = {
+        flush_or_better: 1.0,
+        straight: 0.12,
+        set_or_trips: 0.14,
+        genuine_two_pair: 0.10,
+        shared_two_pair: 0.06,
+        low_shared_two_pair: 0.02,
+        overpair: 0.08,
+        top_pair_strong: 0.07,
+        top_pair_weak: 0.03,
+        middle_or_second_pair: 0.015,
+        weak_pair: 0.01,
+        strong_draw: isRiver ? bluffW : 0.15,
+        one_card_flush_draw: isRiver ? bluffW : 0.12,
+        weak_draw: bluffW,
+        air: bluffW
+      };
+      return fourFlushBet[bucket] ?? bluffW;
+    }
+
+    if (boardFourToStraight && isHeavy) {
+      const fourStraightBet = {
+        flush_or_better: 1.0,
+        straight: 1.0,
+        set_or_trips: isRiver ? 0.22 : 0.45,
+        genuine_two_pair: isRiver ? 0.12 : 0.30,
+        shared_two_pair: isRiver ? 0.06 : 0.15,
+        low_shared_two_pair: 0.02,
+        overpair: isRiver ? 0.08 : 0.22,
+        top_pair_strong: isRiver ? 0.08 : 0.20,
+        top_pair_weak: 0.03,
+        middle_or_second_pair: 0.015,
+        weak_pair: 0.01,
+        strong_draw: isRiver ? bluffW : 0.22,
+        one_card_flush_draw: isRiver ? bluffW : 0.10,
+        weak_draw: bluffW,
+        air: bluffW
+      };
+      return fourStraightBet[bucket] ?? bluffW;
+    }
+
+    const scaryBoardForLead = boardFlushPossible || boardFourToFlush || boardFourToStraight || boardHasTrips;
     const highStrengthLead =
       (heroRaisedPriorStreet && isHeavy) ||
       (boardFlushPossible && isHeavy && multiwayCount >= 2) ||
+      (boardHasTrips && isHeavy) ||
+      (isRiver && isHeavy && (profile?.bluffFreq ?? 0.08) <= 0.12) ||
       (street === 'turn' && isHeavy && multiwayCount >= 3);
 
     if (highStrengthLead) {
+      const dryRiverLead = isRiver && !scaryBoardForLead && !heroRaisedPriorStreet;
       const leadTable = {
         flush_or_better: 1.0,
-        straight: 0.92,
-        set_or_trips: 0.92,
-        genuine_two_pair: 0.88,
-        shared_two_pair: 0.55,
-        low_shared_two_pair: 0.16,
-        overpair: 0.55,
-        top_pair_strong: 0.52,
-        top_pair_weak: 0.26,
-        middle_or_second_pair: 0.08,
-        weak_pair: 0.03,
+        straight: 0.94,
+        set_or_trips: 0.94,
+        genuine_two_pair: 0.90,
+        shared_two_pair: isRiver ? (dryRiverLead ? 0.56 : 0.36) : 0.55,
+        low_shared_two_pair: isRiver ? (dryRiverLead ? 0.16 : 0.08) : 0.16,
+        overpair: isRiver ? (dryRiverLead ? 0.58 : 0.40) : 0.55,
+        top_pair_strong: isRiver ? (dryRiverLead ? 0.54 : 0.36) : 0.52,
+        top_pair_weak: isRiver ? (dryRiverLead ? 0.30 : 0.14) : 0.26,
+        middle_or_second_pair: isRiver ? (dryRiverLead ? 0.08 : 0.04) : 0.08,
+        weak_pair: 0.02,
         strong_draw: isRiver ? bluffW : Math.min(0.35, 0.14 + agg * 0.4),
         one_card_flush_draw: isRiver ? bluffW : 0.10,
         weak_draw: isRiver ? bluffW : 0.04,
@@ -516,8 +567,24 @@ function buildWeightedRangePool(remainingDeck, opponent, {
       let boardFlushPossible = false;
       const sb = board.slice(0, stLen);
       const sCounts = { s: 0, h: 0, d: 0, c: 0 };
-      for (const c of sb) sCounts[c.suit]++;
-      boardFlushPossible = Math.max(sCounts.s, sCounts.h, sCounts.d, sCounts.c) >= 3;
+      const rCounts = new Map();
+      const uniqR = new Set();
+      for (const c of sb) {
+        sCounts[c.suit]++;
+        rCounts.set(c.rank, (rCounts.get(c.rank) || 0) + 1);
+        uniqR.add(c.rank);
+      }
+      if (uniqR.has(14)) uniqR.add(1);
+      const maxS = Math.max(sCounts.s, sCounts.h, sCounts.d, sCounts.c);
+      boardFlushPossible = maxS >= 3;
+      const boardFourToFlush = maxS >= 4;
+      const boardHasTrips = [...rCounts.values()].some((v) => v >= 3);
+      let boardFourToStraight = false;
+      for (let start = 1; start <= 10; start++) {
+        let hit = 0;
+        for (let r = start; r < start + 5; r++) if (uniqR.has(r)) hit++;
+        if (hit >= 4) { boardFourToStraight = true; break; }
+      }
 
       for (const a of stActs) {
         const isAgg = ['bet', 'raise', 'reraise', 'allin_bet', 'allin_raise'].includes(a.type);
@@ -532,7 +599,10 @@ function buildWeightedRangePool(remainingDeck, opponent, {
             isAllIn: Boolean(a.isAllIn || a.type === 'allin_bet' || a.type === 'allin_raise'),
             facingRaise: sawAggThisStreet >= 2,
             heroRaisedPriorStreet: heroRaisedStreet !== null && heroRaisedStreet !== st,
-            boardFlushPossible
+            boardFlushPossible,
+            boardFourToFlush,
+            boardFourToStraight,
+            boardHasTrips
           });
         }
         if (isAgg) {

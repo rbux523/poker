@@ -1545,7 +1545,7 @@ test('AA, KK, QQ, and AK facing 3-bets, 4-bets, and 5-bets evaluate actual hand 
   assert.equal(kk3.recommendedAction, 'raise');
   const kk5AllIn = evaluateDecision(makeReraiseSnap({ cards: 'Ks Kh', betLevel: 5, pot: 1200, toCall: 400, canRaise: false, allInCloses: true }));
   assert.equal(kk5AllIn.recommendedAction, 'call');
-  assert.ok(kk5AllIn.stats.rangeEquity.equityPct >= 60);
+  assert.ok(kk5AllIn.stats.rangeEquity.equityPct >= 52, `KK vs tight passive 5-bet range (AA/KK/QQ/AK) should be ~55-60%, got ${kk5AllIn.stats.rangeEquity.equityPct}%`);
 
   // QQ: continues vs 3-bet, and calls a closing 4-bet all-in with favorable pot odds (25% needed vs ~50%+ equity)
   const qq3 = evaluateDecision(makeReraiseSnap({ cards: 'Qs Qh', betLevel: 3, pot: 140, toCall: 70, canRaise: true, allInCloses: false }));
@@ -2338,4 +2338,621 @@ test('Pairing the top board card keeps Second Pair as Second Pair + Board Pair (
   assert.equal(turnRev.madeHand, 'Two Pair (Second Pair + Board Pair)');
   assert.equal(turnRev.recommendedAction, 'check');
   assert.equal(turnRev.assessment, 'good');
+});
+
+/* ============================================================================
+ * REGRESSION TESTS FOR 60-HAND SESSION REVIEW (HANDS #13, #18, #20, #22,
+ * #23, #31, #34, #46, #48, #50, #60 + ANTI-OVER-CONSERVATISM CHECKS)
+ * ========================================================================== */
+
+test('Hands #13 & #20 regression: multiway passive river bet + caller(s) narrows equity and makes folding KQo / TT preferred or reasonable (never significant mistake)', () => {
+  const opps = TABLE_PRESETS.casual_home.opponents();
+  const makeOpp = (idx, seat, pos, extra = {}) => ({
+    seat,
+    name: opps[idx].name,
+    position: pos,
+    stack: 600,
+    allIn: false,
+    archetype: opps[idx].archetype,
+    profile: { ...opps[idx].profile, vpip: 0.78, pfr: 0.03, bluffFreq: 0.05 },
+    preflopAction: 'limp',
+    preflopBetLevel: 1,
+    ...extra
+  });
+
+  // Hand #13: KQo on 4-K-3-J-2, calling station bets $3.90 into $6.00 + 1 caller
+  const h13Actions = [
+    { street: 'flop', seat: 1, name: 'Marcus', type: 'call', amount: 60, toAmount: 60, potBefore: 120 },
+    { street: 'flop', seat: 2, name: 'Devon', type: 'call', amount: 60, toAmount: 60, potBefore: 180 },
+    { street: 'turn', seat: 1, name: 'Marcus', type: 'call', amount: 150, toAmount: 150, potBefore: 300 },
+    { street: 'turn', seat: 2, name: 'Devon', type: 'call', amount: 150, toAmount: 150, potBefore: 450 },
+    { street: 'river', seat: 1, name: 'Marcus', type: 'bet', amount: 390, toAmount: 390, potBefore: 600 },
+    { street: 'river', seat: 2, name: 'Devon', type: 'call', amount: 390, toAmount: 390, potBefore: 990 }
+  ];
+  const h13Snap = {
+    decisionIndex: 2,
+    street: 'river',
+    heroSeat: 0,
+    heroPosition: 'BTN',
+    heroCards: parseCards('Kd Qc'),
+    board: parseCards('4s Kh 3d Jc 2h'),
+    pot: 1380,
+    toCall: 390,
+    effectiveToCall: 390,
+    currentBet: 390,
+    heroStack: 600,
+    bigBlind: 10,
+    effectiveStack: 600,
+    potBeforeOriginalBet: 600,
+    originalBetSize: 390,
+    originalBetPctOfPot: 65,
+    streetCallersAfterLastAgg: 1,
+    activeOpponentCount: 2,
+    playersInHandCount: 3,
+    opponentsInHand: [makeOpp(0, 1, 'UTG'), makeOpp(1, 2, 'CO')],
+    playersLeftToAct: [],
+    streetActions: h13Actions.filter((a) => a.street === 'river'),
+    allActionsSoFar: h13Actions,
+    lastAggressor: h13Actions[4],
+    legalActions: { canFold: true, canCall: true, canRaise: true },
+    chosenAction: { type: 'fold', amount: 0, toAmount: 0 }
+  };
+  const h13Fold = evaluateDecision(h13Snap);
+  assert.ok(['good', 'reasonable'].includes(h13Fold.assessment), `Folding KQo vs passive $3.90 river bet + caller must be good/reasonable (never significant mistake), got ${h13Fold.assessment}`);
+  assert.equal(h13Fold.recommendedAction, 'fold');
+  assert.ok(h13Fold.stats.rangeEquity.equityPct < 50, `Action-conditioned river equity vs bet + call must drop well below 66.3%, got ${h13Fold.stats.rangeEquity.equityPct}%`);
+
+  // Hand #20: TT on 7-6-9-J-9 facing river bet + 2 callers
+  const h20Actions = [
+    { street: 'river', seat: 1, name: 'Marcus', type: 'bet', amount: 200, toAmount: 200, potBefore: 400 },
+    { street: 'river', seat: 2, name: 'Devon', type: 'call', amount: 200, toAmount: 200, potBefore: 600 },
+    { street: 'river', seat: 3, name: 'Tessa', type: 'call', amount: 200, toAmount: 200, potBefore: 800 }
+  ];
+  const h20Snap = {
+    decisionIndex: 2,
+    street: 'river',
+    heroSeat: 0,
+    heroPosition: 'BTN',
+    heroCards: parseCards('Ts Th'),
+    board: parseCards('7c 6d 9s Jh 9c'),
+    pot: 1000,
+    toCall: 200,
+    effectiveToCall: 200,
+    currentBet: 200,
+    heroStack: 700,
+    bigBlind: 10,
+    effectiveStack: 700,
+    potBeforeOriginalBet: 400,
+    originalBetSize: 200,
+    originalBetPctOfPot: 50,
+    streetCallersAfterLastAgg: 2,
+    activeOpponentCount: 3,
+    playersInHandCount: 4,
+    opponentsInHand: [makeOpp(0, 1, 'UTG'), makeOpp(1, 2, 'HJ'), makeOpp(2, 3, 'CO')],
+    playersLeftToAct: [],
+    streetActions: h20Actions,
+    allActionsSoFar: h20Actions,
+    lastAggressor: h20Actions[0],
+    legalActions: { canFold: true, canCall: true, canRaise: true },
+    chosenAction: { type: 'call', amount: 200, toAmount: 200 }
+  };
+  const h20Call = evaluateDecision(h20Snap);
+  assert.equal(h20Call.recommendedAction, 'fold', 'TT on 7-6-9-J-9 facing river bet + 2 callers should prefer Fold');
+  assert.ok(!/Overpair/i.test(h20Call.madeHand), `TT on 7-6-9-J-9 is below J, not an overpair: ${h20Call.madeHand}`);
+});
+
+test('Hand #18 regression: calling station heavy river bet narrows betting range so QTo equity is realistic (far below 73.6%)', () => {
+  const opps = TABLE_PRESETS.casual_home.opponents();
+  const callingStation = {
+    seat: 1,
+    name: 'Devon',
+    position: 'CO',
+    stack: 500,
+    allIn: false,
+    profile: { ...opps[1].profile, vpip: 0.80, pfr: 0.03, bluffFreq: 0.04 },
+    preflopAction: 'limp',
+    preflopBetLevel: 1
+  };
+  const actions = [
+    { street: 'flop', seat: 1, name: 'Devon', type: 'call', amount: 40, potBefore: 60 },
+    { street: 'turn', seat: 1, name: 'Devon', type: 'call', amount: 80, potBefore: 140 },
+    { street: 'river', seat: 1, name: 'Devon', type: 'bet', amount: 240, potBefore: 300 }
+  ];
+  const eq = estimateRangeEquity({
+    heroCards: parseCards('Qd Tc'),
+    board: parseCards('Qs 9s 4d 7h 2s'),
+    opponents: [callingStation],
+    allActionsSoFar: actions,
+    iterations: 600,
+    seed: 1818
+  });
+  assert.ok(eq.equityPct < 55, `Calling station betting 80% pot on 3-flush river should drop QTo equity far below 73.6%, got ${eq.equityPct}%`);
+});
+
+test('Hand #22 regression: KTs on 2-T-2-2 turn is Vulnerable Full House (Pair + Board Trips) and prefers Check over shoving into 4 opponents', () => {
+  const made = classifyMadeHand(parseCards('Ks Ts'), parseCards('2d Tc 2h 2s'));
+  assert.equal(made.subType, 'vulnerable_board_trips_full_house');
+  assert.equal(made.detailedCategory, 'Vulnerable Full House (Pair + Board Trips)');
+  assert.equal(made.strengthTier, 'medium');
+  assert.ok(/four of a kind|quads|higher pocket pair/i.test(made.boardOnlyNote));
+
+  const opps = TABLE_PRESETS.casual_home.opponents();
+  const makeOpp = (idx, seat, pos, extra = {}) => ({
+    seat,
+    name: opps[idx].name,
+    position: pos,
+    stack: 600,
+    allIn: false,
+    profile: { ...opps[idx].profile },
+    preflopAction: 'call',
+    preflopBetLevel: 2,
+    ...extra
+  });
+  const history = [
+    { street: 'preflop', seat: 1, name: 'Marcus', type: 'raise', amount: 30, toAmount: 30, potBefore: 15 },
+    { street: 'flop', seat: 1, name: 'Marcus', type: 'bet', amount: 120, toAmount: 120, potBefore: 205 },
+    { street: 'flop', seat: 2, name: 'Devon', type: 'call', amount: 120, toAmount: 120, potBefore: 325 },
+    { street: 'flop', seat: 3, name: 'Tessa', type: 'call', amount: 120, toAmount: 120, potBefore: 445 },
+    { street: 'flop', seat: 4, name: 'Priya', type: 'call', amount: 120, toAmount: 120, potBefore: 565 }
+  ];
+  const snap = {
+    decisionIndex: 1,
+    street: 'turn',
+    heroSeat: 0,
+    heroPosition: 'BTN',
+    heroCards: parseCards('Ks Ts'),
+    board: parseCards('2d Tc 2h 2s'),
+    pot: 805,
+    toCall: 0,
+    effectiveToCall: 0,
+    currentBet: 0,
+    heroStack: 400,
+    bigBlind: 10,
+    effectiveStack: 400,
+    activeOpponentCount: 4,
+    playersInHandCount: 5,
+    opponentsInHand: [
+      makeOpp(0, 1, 'UTG', { preflopAction: 'raise' }),
+      makeOpp(1, 2, 'HJ'),
+      makeOpp(2, 3, 'CO'),
+      makeOpp(3, 4, 'SB')
+    ],
+    playersLeftToAct: [],
+    streetActions: [],
+    allActionsSoFar: history,
+    lastAggressor: null,
+    legalActions: { canCheck: true, canBet: true, canAllIn: true },
+    chosenAction: { type: 'allin_bet', amount: 400, toAmount: 400, isAllIn: true }
+  };
+  const shoveRev = evaluateDecision(snap);
+  const checkRev = evaluateDecision({ ...snap, chosenAction: { type: 'check', amount: 0, toAmount: 0 } });
+  assert.equal(checkRev.recommendedAction, 'check', 'KTs on 2-T-2-2 multiway vs 4 opponents + preflop raiser should prefer Check');
+  assert.equal(checkRev.assessment, 'good');
+  assert.notEqual(shoveRev.assessment, 'good', 'Shoving $4 into 4 opponents on 2-T-2-2 must NOT be graded Preferred');
+  assert.ok(/JJ\+|higher pocket pair/i.test(shoveRev.explanation));
+  assert.ok(/quads|four of a kind/i.test(shoveRev.explanation));
+});
+
+test('Hand #23 regression: Q5o on J-5-3-J-4 is Second Pair + Board Pair on turn & river and checking 5-way is Preferred (never missed value)', () => {
+  const opps = TABLE_PRESETS.casual_home.opponents();
+  const makeOpp = (idx, seat, pos) => ({
+    seat,
+    name: opps[idx].name,
+    position: pos,
+    stack: 950,
+    allIn: false,
+    profile: { ...opps[idx].profile },
+    preflopAction: 'limp',
+    preflopBetLevel: 1
+  });
+  const fiveOpps = [makeOpp(0, 1, 'UTG'), makeOpp(1, 2, 'HJ'), makeOpp(2, 3, 'CO'), makeOpp(3, 4, 'BTN'), makeOpp(4, 5, 'SB')];
+
+  for (const [street, boardStr] of [['turn', 'Jh 5c 3d Js'], ['river', 'Jh 5c 3d Js 4h']]) {
+    const rev = evaluateDecision({
+      decisionIndex: 1,
+      street,
+      heroSeat: 0,
+      heroPosition: 'BB',
+      heroCards: parseCards('Qc 5d'),
+      board: parseCards(boardStr),
+      pot: 60,
+      toCall: 0,
+      effectiveToCall: 0,
+      currentBet: 0,
+      heroStack: 990,
+      bigBlind: 10,
+      effectiveStack: 950,
+      activeOpponentCount: 5,
+      playersInHandCount: 6,
+      opponentsInHand: fiveOpps,
+      playersLeftToAct: [],
+      streetActions: [],
+      allActionsSoFar: [],
+      lastAggressor: null,
+      legalActions: { canCheck: true, canBet: true },
+      chosenAction: { type: 'check', amount: 0, toAmount: 0 }
+    });
+    assert.equal(rev.madeHand, 'Two Pair (Second Pair + Board Pair)', `Hand #23 ${street} must NOT be Top Pair + Board Pair`);
+    assert.equal(rev.recommendedAction, 'check', `Hand #23 ${street} should prefer Check 6-way`);
+    assert.equal(rev.assessment, 'good');
+    assert.ok(!rev.mistakeTags.includes('missed_value'), `Hand #23 ${street} check must NOT be tagged missed_value`);
+  }
+});
+
+test('Hand #31 regression: Q♣ 6♣ (no spade) on 3♠ 3♥ 6♠ Q♠ 7♠ facing $4.60 passive river bet has low narrowed equity and prefers Fold', () => {
+  const opps = TABLE_PRESETS.casual_home.opponents();
+  const opp = {
+    seat: 1,
+    name: 'Marcus',
+    position: 'CO',
+    stack: 300,
+    allIn: false,
+    profile: { ...opps[0].profile, vpip: 0.78, pfr: 0.03, bluffFreq: 0.05 },
+    preflopAction: 'limp',
+    preflopBetLevel: 1
+  };
+  const actions = [
+    { street: 'flop', seat: 1, name: 'Marcus', type: 'call', amount: 50, toAmount: 50, potBefore: 100 },
+    { street: 'turn', seat: 1, name: 'Marcus', type: 'call', amount: 150, toAmount: 150, potBefore: 250 },
+    { street: 'river', seat: 1, name: 'Marcus', type: 'bet', amount: 460, toAmount: 460, potBefore: 710 }
+  ];
+  const snap = {
+    decisionIndex: 2,
+    street: 'river',
+    heroSeat: 0,
+    heroPosition: 'BTN',
+    heroCards: parseCards('Qc 6c'),
+    board: parseCards('3s 3h 6s Qs 7s'),
+    pot: 1170,
+    toCall: 460,
+    effectiveToCall: 460,
+    currentBet: 460,
+    heroStack: 600,
+    bigBlind: 10,
+    effectiveStack: 600,
+    potBeforeOriginalBet: 710,
+    originalBetSize: 460,
+    originalBetPctOfPot: 64.8,
+    streetCallersAfterLastAgg: 0,
+    activeOpponentCount: 1,
+    playersInHandCount: 2,
+    opponentsInHand: [opp],
+    playersLeftToAct: [],
+    streetActions: [actions[2]],
+    allActionsSoFar: actions,
+    lastAggressor: actions[2],
+    legalActions: { canFold: true, canCall: true, canRaise: true },
+    chosenAction: { type: 'call', amount: 460, toAmount: 460 }
+  };
+  const callRev = evaluateDecision(snap);
+  const foldRev = evaluateDecision({ ...snap, chosenAction: { type: 'fold', amount: 0, toAmount: 0 } });
+  assert.equal(callRev.recommendedAction, 'fold', 'Q♣6♣ without a spade facing $4.60 into $7.10 on 4-spade river must prefer Fold');
+  assert.equal(foldRev.assessment, 'good');
+  assert.notEqual(callRev.assessment, 'good');
+  assert.ok(callRev.stats.rangeEquity.equityPct < 30, `Action-conditioned equity on 4-spade river must drop well below 48.4%, got ${callRev.stats.rangeEquity.equityPct}%`);
+});
+
+test('Hand #34 regression: 44 facing a 3-bet without deep set-mining stacks prefers Fold and warns against forcing missed sets', () => {
+  const opps = TABLE_PRESETS.casual_home.opponents();
+  const snap = {
+    decisionIndex: 1,
+    street: 'preflop',
+    heroSeat: 0,
+    heroPosition: 'UTG',
+    heroCards: parseCards('4s 4d'),
+    board: [],
+    pot: 145, // Hero opened $0.30, opp 3-bet to $1.00
+    toCall: 70,
+    effectiveToCall: 70,
+    currentBet: 100,
+    heroCurrentBet: 30,
+    heroStack: 970,
+    bigBlind: 10,
+    smallBlind: 5,
+    effectiveStack: 970, // 970 / 70 = 13.9x (< 18x threshold for 3-bet set mining!)
+    limpersBefore: 0,
+    raisesBefore: 2,
+    preflopBetLevel: 3,
+    opponentsInHand: [{
+      seat: 1, name: 'Priya', position: 'BTN', stack: 900, allIn: false,
+      profile: { ...opps[3].profile, pfr: 0.04 }, preflopAction: 'reraise', preflopBetLevel: 3
+    }],
+    playersLeftToAct: [],
+    lastAggressor: { seat: 1, name: 'Priya', type: 'reraise', amount: 100, toAmount: 100 },
+    legalActions: { canFold: true, canCall: true, canRaise: true },
+    chosenAction: { type: 'call', amount: 70, toAmount: 100 }
+  };
+  const rev = evaluateDecision(snap);
+  assert.equal(rev.recommendedAction, 'fold', 'Calling a 3-bet with 44 at 13.9x stack-to-call OOP should prefer Fold');
+  assert.ok(/11\.8%|set-min/i.test(rev.explanation));
+  assert.ok(/miss/i.test(rev.explanation));
+});
+
+test('Hand #46 regression: stack-capped river all-in ($0.70 remaining) recommends All-In ($0.70) — never impossible $8.80 or Undersized warning', () => {
+  const opps = TABLE_PRESETS.casual_home.opponents();
+  const snap = {
+    decisionIndex: 2,
+    street: 'river',
+    heroSeat: 0,
+    heroPosition: 'BTN',
+    heroCards: parseCards('Jh Jd'),
+    board: parseCards('Js 8d 4c 2h 6s'),
+    pot: 1350, // $13.50 pot (65% of pot would be $8.80, which exceeds Hero's $0.70 stack!)
+    toCall: 0,
+    effectiveToCall: 0,
+    currentBet: 0,
+    heroStack: 70, // Only $0.70 left!
+    bigBlind: 10,
+    effectiveStack: 70,
+    activeOpponentCount: 1,
+    playersInHandCount: 2,
+    opponentsInHand: [{
+      seat: 1, name: 'Marcus', position: 'BB', stack: 500, allIn: false,
+      profile: { ...opps[0].profile }, preflopAction: 'call', preflopBetLevel: 2
+    }],
+    playersLeftToAct: [],
+    streetActions: [],
+    allActionsSoFar: [],
+    lastAggressor: null,
+    legalActions: { canCheck: true, canBet: true, canAllIn: true },
+    chosenAction: { type: 'allin_bet', amount: 70, toAmount: 70, isAllIn: true }
+  };
+  const rev = evaluateDecision(snap);
+  assert.equal(rev.recommendedAction, 'bet');
+  assert.ok(/All-In \(\$0\.70\)/i.test(rev.recommendedLabel), `Recommended label must respect $0.70 remaining stack, got ${rev.recommendedLabel}`);
+  assert.ok(!/\$8\.80/i.test(rev.recommendedLabel), 'Must NEVER recommend impossible $8.80 bet with $0.70 stack');
+  assert.equal(rev.assessment, 'good');
+  assert.equal(rev.sizingFeedback?.verdict, 'good');
+  assert.equal(rev.sizingFeedback?.label, 'Stack-Capped All-In');
+});
+
+test('Hand #48 regression: J5s SB completion ($0.05 into $0.35 = 7:1) is marginal (not significant mistake), and turn top-pair weak-kicker bet is thin value (not pure bluff)', () => {
+  const opps = TABLE_PRESETS.casual_home.opponents();
+
+  // Hand #48 Preflop: J5s in SB facing 2 limpers ($0.05 to win $0.35 = 7:1)
+  const preRev = evaluateDecision({
+    decisionIndex: 0,
+    street: 'preflop',
+    heroSeat: 0,
+    heroPosition: 'SB',
+    heroCards: parseCards('Js 5s'),
+    board: [],
+    pot: 35,
+    toCall: 5,
+    effectiveToCall: 5,
+    currentBet: 10,
+    heroCurrentBet: 5,
+    heroStack: 995,
+    bigBlind: 10,
+    smallBlind: 5,
+    effectiveStack: 1000,
+    limpersBefore: 2,
+    raisesBefore: 0,
+    opponentsInHand: opps.slice(0, 3),
+    playersLeftToAct: opps.slice(0, 1),
+    legalActions: { canFold: true, canCall: true, canRaise: true },
+    chosenAction: { type: 'limp', amount: 5, toAmount: 10 }
+  });
+  assert.equal(preRev.assessment, 'marginal', `Completing J5s in SB at 7:1 should be marginal, got ${preRev.assessment}`);
+  assert.notEqual(preRev.assessment, 'significant_mistake');
+
+  // Hand #48 Turn: J5s on 2-6-J-8 after flop checked through, Hero bets top pair weak kicker
+  const flopChecks = [
+    { street: 'flop', seat: 0, name: 'You', type: 'check', amount: 0, potBefore: 40 },
+    { street: 'flop', seat: 1, name: 'Marcus', type: 'check', amount: 0, potBefore: 40 },
+    { street: 'flop', seat: 2, name: 'Devon', type: 'check', amount: 0, potBefore: 40 }
+  ];
+  const turnBetRev = evaluateDecision({
+    decisionIndex: 1,
+    street: 'turn',
+    heroSeat: 0,
+    heroPosition: 'SB',
+    heroCards: parseCards('Js 5s'),
+    board: parseCards('2d 6c Jh 8d'),
+    pot: 40,
+    toCall: 0,
+    effectiveToCall: 0,
+    currentBet: 0,
+    heroStack: 990,
+    bigBlind: 10,
+    effectiveStack: 990,
+    activeOpponentCount: 2,
+    playersInHandCount: 3,
+    opponentsInHand: opps.slice(0, 2).map((o, i) => ({ ...o, seat: i + 1, preflopAction: 'limp', preflopBetLevel: 1 })),
+    playersLeftToAct: opps.slice(0, 2),
+    streetActions: [],
+    allActionsSoFar: flopChecks,
+    lastAggressor: null,
+    legalActions: { canCheck: true, canBet: true },
+    chosenAction: { type: 'bet', amount: 25, toAmount: 25 }
+  });
+  assert.ok(['good', 'reasonable', 'uncertain'].includes(turnBetRev.assessment), `Betting top pair weak kicker after flop checks through should be reasonable thin value, got ${turnBetRev.assessment}`);
+  assert.ok(!turnBetRev.mistakeTags.includes('unnecessary_bluff'), 'Top pair weak kicker bet must NEVER be tagged unnecessary_bluff');
+  assert.ok(/thin value|protection/i.test(turnBetRev.explanation), `Should classify as thin value / protection, got: ${turnBetRev.explanation}`);
+  assert.ok(!/bluffing into passive home-game players/i.test(turnBetRev.explanation));
+});
+
+test('Hand #50 Preflop regression: QQ facing a passive 4% PFR 5-bet narrows range heavily and never says "well ahead" below 50% equity', () => {
+  const opps = TABLE_PRESETS.casual_home.opponents();
+  const passive5Bettor = {
+    seat: 1,
+    name: 'Priya',
+    position: 'CO',
+    stack: 600,
+    allIn: false,
+    profile: { ...opps[3].profile, vpip: 0.72, pfr: 0.04, bluffFreq: 0.04 },
+    preflopAction: 'reraise',
+    preflopBetLevel: 5
+  };
+  const snap = {
+    decisionIndex: 2,
+    street: 'preflop',
+    heroSeat: 0,
+    heroPosition: 'BTN',
+    heroCards: parseCards('Qs Qd'),
+    board: [],
+    pot: 460,
+    toCall: 220, // 220 / 680 = 32.4% required equity
+    effectiveToCall: 220,
+    currentBet: 340,
+    heroCurrentBet: 120,
+    heroStack: 880,
+    bigBlind: 10,
+    smallBlind: 5,
+    effectiveStack: 880,
+    limpersBefore: 0,
+    raisesBefore: 4,
+    preflopBetLevel: 5,
+    facingAllIn: false,
+    closesAction: false,
+    allInClosesHand: false,
+    opponentsInHand: [passive5Bettor],
+    playersLeftToAct: [],
+    lastAggressor: { seat: 1, name: 'Priya', type: 'reraise', amount: 220, toAmount: 340 },
+    legalActions: { canFold: true, canCall: true, canRaise: true },
+    chosenAction: { type: 'fold', amount: 0, toAmount: 120 }
+  };
+  const rev = evaluateDecision(snap);
+  assert.ok(rev.stats.rangeEquity.equityPct < 44, `QQ vs passive 4% PFR 5-bet range should be well below 49.9%, got ${rev.stats.rangeEquity.equityPct}%`);
+  assert.ok(['good', 'reasonable'].includes(rev.assessment), `Folding QQ to a passive 4% PFR 5-bet should be good or reasonable, got ${rev.assessment}`);
+  assert.ok(!/well ahead/i.test(rev.explanation), 'Must never describe <50% equity as "well ahead"');
+});
+
+test('Hand #60 regression: 44 on 4-5-3-6-8 — flop value bet, turn check/defensible call (10 boat outs), river check (no missed value), river fold vs bet', () => {
+  const opps = TABLE_PRESETS.casual_home.opponents();
+  const makeOpp = (idx, seat, pos) => ({
+    seat,
+    name: opps[idx].name,
+    position: pos,
+    stack: 700,
+    allIn: false,
+    profile: { ...opps[idx].profile, vpip: 0.78, pfr: 0.03, bluffFreq: 0.05 },
+    preflopAction: 'limp',
+    preflopBetLevel: 1
+  });
+
+  // 1. Flop 4-5-3: set of fours -> Bet for value preferred
+  const flopRev = evaluateDecision({
+    decisionIndex: 0, street: 'flop', heroSeat: 0, heroPosition: 'BTN',
+    heroCards: parseCards('4s 4d'), board: parseCards('4c 5h 3d'),
+    pot: 60, toCall: 0, effectiveToCall: 0, currentBet: 0, heroStack: 990, bigBlind: 10, effectiveStack: 990,
+    activeOpponentCount: 3, playersInHandCount: 4,
+    opponentsInHand: [makeOpp(0, 1, 'UTG'), makeOpp(1, 2, 'CO'), makeOpp(2, 3, 'BB')],
+    playersLeftToAct: [], streetActions: [], allActionsSoFar: [], lastAggressor: null,
+    legalActions: { canCheck: true, canBet: true },
+    chosenAction: { type: 'bet', amount: 40, toAmount: 40 }
+  });
+  assert.equal(flopRev.recommendedAction, 'bet', 'Flopped set on 4-5-3 should bet for value');
+  assert.equal(flopRev.assessment, 'good');
+
+  // 2. Turn 4-5-3-6 (4-card straight): Check preferred; calling a turn bet is defensible (10 boat/quad outs)
+  const turnCheckRev = evaluateDecision({
+    decisionIndex: 1, street: 'turn', heroSeat: 0, heroPosition: 'BTN',
+    heroCards: parseCards('4s 4d'), board: parseCards('4c 5h 3d 6s'),
+    pot: 180, toCall: 0, effectiveToCall: 0, currentBet: 0, heroStack: 950, bigBlind: 10, effectiveStack: 950,
+    activeOpponentCount: 2, playersInHandCount: 3,
+    opponentsInHand: [makeOpp(0, 1, 'UTG'), makeOpp(1, 2, 'CO')],
+    playersLeftToAct: [], streetActions: [], allActionsSoFar: [], lastAggressor: null,
+    legalActions: { canCheck: true, canBet: true },
+    chosenAction: { type: 'check', amount: 0, toAmount: 0 }
+  });
+  assert.equal(turnCheckRev.recommendedAction, 'check', 'Turn check with set on 4-to-a-straight board should be preferred');
+  assert.equal(turnCheckRev.assessment, 'good');
+
+  const turnCallRev = evaluateDecision({
+    decisionIndex: 1, street: 'turn', heroSeat: 0, heroPosition: 'BTN',
+    heroCards: parseCards('4s 4d'), board: parseCards('4c 5h 3d 6s'),
+    pot: 270, toCall: 90, effectiveToCall: 90, currentBet: 90, heroStack: 950, bigBlind: 10, effectiveStack: 950,
+    potBeforeOriginalBet: 180, originalBetSize: 90, originalBetPctOfPot: 50,
+    activeOpponentCount: 2, playersInHandCount: 3,
+    opponentsInHand: [makeOpp(0, 1, 'UTG'), makeOpp(1, 2, 'CO')],
+    playersLeftToAct: [],
+    streetActions: [{ street: 'turn', seat: 1, name: 'Marcus', type: 'bet', amount: 90, toAmount: 90, potBefore: 180 }],
+    allActionsSoFar: [{ street: 'turn', seat: 1, name: 'Marcus', type: 'bet', amount: 90, toAmount: 90, potBefore: 180 }],
+    lastAggressor: { street: 'turn', seat: 1, name: 'Marcus', type: 'bet', amount: 90, toAmount: 90, potBefore: 180 },
+    legalActions: { canFold: true, canCall: true, canRaise: true },
+    chosenAction: { type: 'call', amount: 90, toAmount: 90 }
+  });
+  assert.ok(['good', 'reasonable', 'uncertain'].includes(turnCallRev.assessment), `Calling turn bet with set + 10 full-house/quad outs should be defensible, got ${turnCallRev.assessment}`);
+
+  // 3. River 4-5-3-6-8 checked to Hero: Check preferred, NEVER missed_value
+  const riverCheckRev = evaluateDecision({
+    decisionIndex: 2, street: 'river', heroSeat: 0, heroPosition: 'BTN',
+    heroCards: parseCards('4s 4d'), board: parseCards('4c 5h 3d 6s 8c'),
+    pot: 360, toCall: 0, effectiveToCall: 0, currentBet: 0, heroStack: 860, bigBlind: 10, effectiveStack: 860,
+    activeOpponentCount: 2, playersInHandCount: 3,
+    opponentsInHand: [makeOpp(0, 1, 'UTG'), makeOpp(1, 2, 'CO')],
+    playersLeftToAct: [], streetActions: [], allActionsSoFar: [], lastAggressor: null,
+    legalActions: { canCheck: true, canBet: true },
+    chosenAction: { type: 'check', amount: 0, toAmount: 0 }
+  });
+  assert.equal(riverCheckRev.recommendedAction, 'check');
+  assert.equal(riverCheckRev.assessment, 'good');
+  assert.ok(!riverCheckRev.mistakeTags.includes('missed_value'), 'Checking a set on 4-5-3-6-8 river must NEVER be tagged missed_value');
+
+  // 4. River 4-5-3-6-8 facing substantial passive bet: Fold preferred (NOT Call/Raise), realistic narrowed equity
+  const riverBetActions = [
+    { street: 'flop', seat: 1, name: 'Marcus', type: 'call', amount: 40, potBefore: 60 },
+    { street: 'turn', seat: 1, name: 'Marcus', type: 'call', amount: 80, potBefore: 140 },
+    { street: 'river', seat: 1, name: 'Marcus', type: 'bet', amount: 240, toAmount: 240, potBefore: 360 }
+  ];
+  const riverVsBet = evaluateDecision({
+    decisionIndex: 2, street: 'river', heroSeat: 0, heroPosition: 'BTN',
+    heroCards: parseCards('4s 4d'), board: parseCards('4c 5h 3d 6s 8c'),
+    pot: 600, toCall: 240, effectiveToCall: 240, currentBet: 240, heroStack: 860, bigBlind: 10, effectiveStack: 860,
+    potBeforeOriginalBet: 360, originalBetSize: 240, originalBetPctOfPot: 66.7,
+    activeOpponentCount: 2, playersInHandCount: 3,
+    opponentsInHand: [makeOpp(0, 1, 'UTG'), makeOpp(1, 2, 'CO')],
+    playersLeftToAct: [],
+    streetActions: [riverBetActions[2]],
+    allActionsSoFar: riverBetActions,
+    lastAggressor: riverBetActions[2],
+    legalActions: { canFold: true, canCall: true, canRaise: true },
+    chosenAction: { type: 'fold', amount: 0, toAmount: 0 }
+  });
+  assert.equal(riverVsBet.recommendedAction, 'fold', 'Set of fours facing substantial passive river bet on 4-5-3-6-8 must prefer Fold');
+  assert.equal(riverVsBet.assessment, 'good');
+  assert.ok(!riverVsBet.acceptableActions.includes('raise'), 'Raising a set on 4-5-3-6-8 vs passive river bet must NOT be listed as acceptable');
+  assert.ok(riverVsBet.stats.rangeEquity.equityPct < 45, `River equity vs passive betting range on 4-straight board must be far below 64.9%, got ${riverVsBet.stats.rangeEquity.equityPct}%`);
+});
+
+test('Counterfeited two pair detection and anti-over-conservatism sanity checks (strong hands on safe boards still value bet)', () => {
+  // Counterfeited two pair: 7♠ 6♦ on 7♥ 6♣ K♠ K♦ A♣
+  const cf = classifyMadeHand(parseCards('7s 6d'), parseCards('7h 6c Ks Kd Ac'));
+  assert.equal(cf.isCounterfeitedTwoPair, true);
+  assert.ok(/counterfeited/i.test(cf.boardOnlyNote));
+
+  // Low-end straight on 4-to-a-straight board: 3♠ 2♦ on 4♥ 5♣ 6♠ 7♦ K♣
+  const lowStr = classifyMadeHand(parseCards('3s 2d'), parseCards('4h 5c 6s 7d Kc'));
+  assert.equal(lowStr.subType, 'vulnerable_straight');
+  assert.equal(lowStr.strengthTier, 'medium');
+
+  // Anti-over-conservatism: Genuine top two pair on a dry river STILL prefers value betting!
+  const opps = TABLE_PRESETS.casual_home.opponents();
+  const safeTwoPairRev = evaluateDecision({
+    decisionIndex: 2, street: 'river', heroSeat: 0, heroPosition: 'BTN',
+    heroCards: parseCards('As Kd'), board: parseCards('Ah Kc 7d 3s 2c'),
+    pot: 200, toCall: 0, effectiveToCall: 0, currentBet: 0, heroStack: 800, bigBlind: 10, effectiveStack: 800,
+    activeOpponentCount: 2, playersInHandCount: 3,
+    opponentsInHand: opps.slice(0, 2).map((o, i) => ({ ...o, seat: i + 1, preflopAction: 'call', preflopBetLevel: 2 })),
+    playersLeftToAct: [], streetActions: [], allActionsSoFar: [], lastAggressor: null,
+    legalActions: { canCheck: true, canBet: true },
+    chosenAction: { type: 'bet', amount: 140, toAmount: 140 }
+  });
+  assert.equal(safeTwoPairRev.recommendedAction, 'bet', 'Genuine top two pair on dry A-K-7-3-2 river must still value bet');
+  assert.equal(safeTwoPairRev.assessment, 'good');
+
+  // Anti-over-conservatism: Nut flush on unpaired river STILL prefers value betting!
+  const nutFlushRev = evaluateDecision({
+    decisionIndex: 2, street: 'river', heroSeat: 0, heroPosition: 'BTN',
+    heroCards: parseCards('As 9s'), board: parseCards('Ks 7s 3d 2s Jc'),
+    pot: 240, toCall: 0, effectiveToCall: 0, currentBet: 0, heroStack: 760, bigBlind: 10, effectiveStack: 760,
+    activeOpponentCount: 2, playersInHandCount: 3,
+    opponentsInHand: opps.slice(0, 2).map((o, i) => ({ ...o, seat: i + 1, preflopAction: 'limp', preflopBetLevel: 1 })),
+    playersLeftToAct: [], streetActions: [], allActionsSoFar: [], lastAggressor: null,
+    legalActions: { canCheck: true, canBet: true },
+    chosenAction: { type: 'bet', amount: 160, toAmount: 160 }
+  });
+  assert.equal(nutFlushRev.recommendedAction, 'bet', 'Nut flush on unpaired river must still value bet');
+  assert.equal(nutFlushRev.assessment, 'good');
 });
