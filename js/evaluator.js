@@ -413,6 +413,7 @@ export function classifyMadeHand(holeCards, board) {
   let subType = 'high_card';
   let strengthTier = 'weak'; // 'monster' | 'strong' | 'medium' | 'marginal' | 'weak'
   let boardOnlyNote = null;
+  let isSharedBoardTwoPair = false;
 
   if (boardPlays) {
     boardOnlyNote = `The ${best.label.toLowerCase()} is entirely on the board ("playing the board"); every remaining player has at least this hand.`;
@@ -484,12 +485,24 @@ export function classifyMadeHand(holeCards, board) {
     const loOnBoard = (boardRankCounts.get(loPair) || 0) >= 2;
 
     if (hiOnBoard && loOnBoard) {
-      detailedCategory = 'Board Two Pair';
-      subType = 'board_two_pair';
-      strengthTier = 'weak';
-      boardOnlyNote = 'Both pairs are on the community board; you only have a high-card kicker.';
+      isSharedBoardTwoPair = true;
+      const kickerRank = best.tiebreakers[2] || 0;
+      const heroHoldsAce = h1.rank === 14 || h2.rank === 14;
+      const boardHasAce = boardRankCounts.has(14);
+      if (kickerRank === 14 && heroHoldsAce && !boardHasAce) {
+        detailedCategory = 'Board Two Pair (Ace-High Kicker)';
+        subType = 'board_two_pair_ace_kicker';
+        strengthTier = 'marginal';
+        boardOnlyNote = 'Both pairs are on the community board; your Ace is the strongest single-card kicker (beating lower kickers and splitting with other Aces, while still losing to trips, full houses, or a higher pocket pair).';
+      } else {
+        detailedCategory = 'Board Two Pair';
+        subType = 'board_two_pair';
+        strengthTier = 'weak';
+        boardOnlyNote = 'Both pairs are on the community board; you only have a high-card kicker.';
+      }
     } else if (hiOnBoard || loOnBoard) {
       // One pair is on the board, hero made the other pair
+      isSharedBoardTwoPair = true;
       const heroPairRank = hiOnBoard ? loPair : hiPair;
       const unpairedBoardRanks = uniqueBoardRanks.filter((r) => (boardRankCounts.get(r) || 0) === 1);
       if (isPocketPair && h1.rank > (unpairedBoardRanks[0] || 0)) {
@@ -585,6 +598,7 @@ export function classifyMadeHand(holeCards, board) {
     strengthTier,
     usesHeroCount,
     boardPlays,
+    isSharedBoardTwoPair,
     boardOnlyNote
   };
 }

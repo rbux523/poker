@@ -13,6 +13,10 @@ export function createEmptyBucket() {
     netChips: 0,
     totalDecisions: 0,
     accurateDecisions: 0,
+    weightedScoreSum: 0,
+    weightedTotalSum: 0,
+    bigPotDecisions: 0,
+    bigPotAccurate: 0,
     preflopHands: 0,
     preflopFolds: 0,
     preflopRecommendedFolds: 0,
@@ -38,6 +42,7 @@ export function createEmptyBucket() {
       unnecessary_bluff: 0,
       draw_mistake: 0,
       open_limp: 0,
+      overlimp_mistake: 0,
       loose_preflop: 0,
       overvalued_pair: 0
     },
@@ -334,6 +339,33 @@ function updateBucket(bucket, {
       handAccurate += 1;
     }
 
+    // Impact-weighted scoring: weights big-pot / high-risk decisions more heavily than tiny spots
+    const bbUnit = snap?.bigBlind || 10;
+    const riskCents = Math.max(
+      snap?.effectiveToCall || rev.toCall || 0,
+      snap?.effectiveWagerAmount || 0,
+      Math.round((rev.pot || 0) * 0.25)
+    );
+    const riskBB = riskCents / Math.max(1, bbUnit);
+    const impactWeight = 1 + Math.min(8, Math.sqrt(Math.max(0, riskBB)));
+    const qualityMap = {
+      good: 1.0,
+      reasonable: rev.sizingFeedback && rev.sizingFeedback.verdict !== 'good' && rev.sizingFeedback.verdict !== 'info' ? 0.85 : 0.95,
+      uncertain: 0.92,
+      marginal: 0.60,
+      likely_mistake: 0.15,
+      significant_mistake: 0.0
+    };
+    const quality = qualityMap[rev.assessment] ?? (isAcc ? 1.0 : 0.15);
+    b.weightedScoreSum = (b.weightedScoreSum || 0) + impactWeight * quality;
+    b.weightedTotalSum = (b.weightedTotalSum || 0) + impactWeight;
+
+    const isBigPot = (rev.pot || 0) >= 20 * bbUnit || riskCents >= 10 * bbUnit;
+    if (isBigPot) {
+      b.bigPotDecisions = (b.bigPotDecisions || 0) + 1;
+      if (isAcc) b.bigPotAccurate = (b.bigPotAccurate || 0) + 1;
+    }
+
     const st = rev.street;
     if (b.byStreet[st]) {
       b.byStreet[st].total += 1;
@@ -473,9 +505,15 @@ export function summarizeStats(bucket) {
     },
     {
       key: 'open_limp',
-      label: 'Open-limping / passive limping',
+      label: 'Open-limping first-in',
       drillId: 'multi_limpers',
-      advice: 'Raise strong hands first-in or over limpers instead of limping along.'
+      advice: 'Raise or fold when first to enter an unopened pot instead of open-limping.'
+    },
+    {
+      key: 'overlimp_mistake',
+      label: 'Overlimping strong or trap hands behind limpers',
+      drillId: 'multi_limpers',
+      advice: 'Raise strong hands like AQo for value over limpers and fold dominated offsuit hands; save overlimping for speculative hands in position.'
     },
     {
       key: 'draw_mistake',
@@ -534,16 +572,24 @@ export function summarizeStats(bucket) {
   }
 
   const showdownWinPct = pct(bucket.showdownsWon || 0, bucket.showdownsReached || 0);
+  const impactWeightedPct =
+    (bucket.weightedTotalSum || 0) > 0
+      ? Number(((bucket.weightedScoreSum / bucket.weightedTotalSum) * 100).toFixed(1))
+      : accuracyPct;
+  const bigPotDecisions = bucket.bigPotDecisions || 0;
+  const bigPotAccurate = bucket.bigPotAccurate || 0;
+  const bigPotAccuracyPct = pct(bigPotAccurate, bigPotDecisions);
 
-  // Process-based session grade (based on decision accuracy, NOT luck/chips won)
+  // Process-based session grade factoring in impact-weighted score so expensive postflop mistakes cannot earn an A+
+  const gradeBasis = (bucket.weightedTotalSum || 0) > 0 ? Math.min(accuracyPct, impactWeightedPct) : accuracyPct;
   let decisionGrade = '—';
   if (bucket.totalDecisions >= 3) {
-    if (accuracyPct >= 90) decisionGrade = 'A+';
-    else if (accuracyPct >= 84) decisionGrade = 'A';
-    else if (accuracyPct >= 78) decisionGrade = 'B+';
-    else if (accuracyPct >= 70) decisionGrade = 'B';
-    else if (accuracyPct >= 62) decisionGrade = 'C+';
-    else if (accuracyPct >= 52) decisionGrade = 'C';
+    if (gradeBasis >= 90) decisionGrade = 'A+';
+    else if (gradeBasis >= 84) decisionGrade = 'A';
+    else if (gradeBasis >= 78) decisionGrade = 'B+';
+    else if (gradeBasis >= 70) decisionGrade = 'B';
+    else if (gradeBasis >= 62) decisionGrade = 'C+';
+    else if (gradeBasis >= 52) decisionGrade = 'C';
     else decisionGrade = 'Needs Work';
   }
 
@@ -566,6 +612,10 @@ export function summarizeStats(bucket) {
     totalDecisions: bucket.totalDecisions,
     accurateDecisions: bucket.accurateDecisions,
     accuracyPct,
+    impactWeightedPct,
+    bigPotDecisions,
+    bigPotAccurate,
+    bigPotAccuracyPct,
     decisionGrade,
     playstyleLabel,
     vpipPct,

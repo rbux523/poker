@@ -384,10 +384,15 @@ export function renderDecisionCardHtml(review, { showActualEquityNote = null, br
   }
   if (review.stats?.rangeEquity) {
     const eq = review.stats.rangeEquity;
-    const eqTitle = eq.methodology || 'Approximate Monte Carlo equity against plausible opponent ranges from public info only';
-    mathChips.push(`<span class="math-chip" title="${escapeHtml(eqTitle)}">Est. Range Equity: <strong>${eq.equityPct}%</strong> <span style="opacity:0.75;">(approx., ${eq.iterations || 380} sims)</span></span>`);
+    const eqTitle = eq.methodology || 'Approximate Monte Carlo equity against action-conditioned opponent ranges from public info only';
+    const seTxt = eq.exact ? 'exact vs range' : `±${eq.stdErrorPct ?? 2}% MC, ${eq.iterations || 480} sims`;
+    mathChips.push(`<span class="math-chip" title="${escapeHtml(eqTitle)}">Est. Range Equity: <strong>${eq.equityPct}%</strong> <span style="opacity:0.75;">(${seTxt})</span></span>`);
   } else {
     mathChips.push(`<span class="math-chip" data-equity-slot="${review.decisionIndex}">Est. Range Equity: <strong>Calculating…</strong></span>`);
+  }
+  if (review.stats?.valueBetMetrics) {
+    const vb = review.stats.valueBetMetrics;
+    mathChips.push(`<span class="math-chip" title="Estimated equity strictly against the subset of opponent hands that would call a ~${Math.round(vb.betFraction * 100)}% pot bet (est. fold rate ${vb.foldProbPct}%)">Eq. vs Calling Range: <strong>${vb.equityWhenCalledPct}%</strong></span>`);
   }
 
   const altHtml = review.acceptableLabels?.length
@@ -534,7 +539,8 @@ export function renderStatsView(container, statsState, scope = 'session') {
 
       <div class="kpi-grid">
         <div class="kpi-card"><div class="kpi-label">Hands Played</div><div class="kpi-val">${s.handsPlayed}</div><div class="kpi-sub">Win rate: ${s.winPct}%</div></div>
-        <div class="kpi-card"><div class="kpi-label">Decision Accuracy</div><div class="kpi-val ${s.accuracyPct >= 70 ? 'pos' : ''}">${s.accuracyPct}%</div><div class="kpi-sub">${s.accurateDecisions} / ${s.totalDecisions} decisions</div></div>
+        <div class="kpi-card"><div class="kpi-label">Decision Accuracy</div><div class="kpi-val ${s.accuracyPct >= 70 ? 'pos' : ''}">${s.accuracyPct}%</div><div class="kpi-sub">${s.accurateDecisions} / ${s.totalDecisions} unweighted</div></div>
+        <div class="kpi-card"><div class="kpi-label">Impact-Weighted</div><div class="kpi-val ${s.impactWeightedPct >= 70 ? 'pos' : ''}">${s.impactWeightedPct}%</div><div class="kpi-sub">${s.bigPotDecisions ? `Big pots: ${s.bigPotAccurate}/${s.bigPotDecisions} (${s.bigPotAccuracyPct}%)` : 'Weights big-pot spots higher'}</div></div>
         <div class="kpi-card"><div class="kpi-label">VPIP / PFR</div><div class="kpi-val">${s.vpipPct}% / ${s.pfrPct}%</div><div class="kpi-sub">Flops seen: ${s.flopsSeenPct}%</div></div>
         <div class="kpi-card"><div class="kpi-label">Preflop Fold Rate</div><div class="kpi-val">${s.actualPreflopFoldPct}%</div><div class="kpi-sub">Rec for your spots: ${s.recommendedPreflopFoldPct}%</div></div>
         <div class="kpi-card"><div class="kpi-label">Preflop Limps / Raises</div><div class="kpi-val">${s.preflopLimps} / ${s.preflopRaises}</div><div class="kpi-sub">Folds: ${s.preflopFolds}</div></div>
@@ -1056,7 +1062,8 @@ export function renderFinishGameSummary(container, { sessionStats, tableState, b
     </div>
 
     <div class="kpi-grid">
-      <div class="kpi-card"><div class="kpi-label">Decision Accuracy</div><div class="kpi-val ${s.accuracyPct >= 70 ? 'pos' : ''}">${s.accuracyPct}%</div><div class="kpi-sub">${s.accurateDecisions} / ${s.totalDecisions} solid</div></div>
+      <div class="kpi-card"><div class="kpi-label">Decision Accuracy</div><div class="kpi-val ${s.accuracyPct >= 70 ? 'pos' : ''}">${s.accuracyPct}%</div><div class="kpi-sub">${s.accurateDecisions} / ${s.totalDecisions} unweighted</div></div>
+      <div class="kpi-card"><div class="kpi-label">Impact-Weighted</div><div class="kpi-val ${s.impactWeightedPct >= 70 ? 'pos' : ''}">${s.impactWeightedPct}%</div><div class="kpi-sub">${s.bigPotDecisions ? `Big pots: ${s.bigPotAccurate}/${s.bigPotDecisions} (${s.bigPotAccuracyPct}%)` : 'Weights big-pot spots higher'}</div></div>
       <div class="kpi-card"><div class="kpi-label">Net Profit / Loss</div><div class="kpi-val ${s.netChips >= 0 ? 'pos' : 'neg'}">${formatMoney(s.netChips, { signed: true })}</div><div class="kpi-sub">${bbPer100 >= 0 ? '+' : ''}${bbPer100} BB/100</div></div>
       <div class="kpi-card"><div class="kpi-label">VPIP / PFR</div><div class="kpi-val">${s.vpipPct}% / ${s.pfrPct}%</div><div class="kpi-sub">Flops seen: ${s.flopsSeenPct}%</div></div>
       <div class="kpi-card"><div class="kpi-label">Showdowns Won</div><div class="kpi-val">${s.showdownsWon} / ${s.showdownsReached}</div><div class="kpi-sub">${s.showdownsReached ? `${s.showdownWinPct}% win rate` : 'None reached'}</div></div>
@@ -1129,7 +1136,7 @@ export function buildAiSessionSummary({
     '',
     '## Session Overview',
     `- Hands Played: ${s.handsPlayed} | Hands Won: ${s.handsWon} (${s.winPct}%)`,
-    `- Decision Accuracy: ${s.accuracyPct}% (${s.accurateDecisions}/${s.totalDecisions}, Process Grade: ${s.decisionGrade})`,
+    `- Decision Accuracy: ${s.accuracyPct}% unweighted (${s.accurateDecisions}/${s.totalDecisions}) | Impact-Weighted Score: ${s.impactWeightedPct}%${s.bigPotDecisions ? ` | Big-Pot Accuracy: ${s.bigPotAccurate}/${s.bigPotDecisions} (${s.bigPotAccuracyPct}%)` : ''} | Process Grade: ${s.decisionGrade}`,
     `- Net Result: ${formatMoney(s.netChips, { signed: true })} (${bbPer100 >= 0 ? '+' : ''}${bbPer100} BB/100) | Ending Stack: ${formatMoney(hero?.stack ?? startingStack)}${hero?.rebuys ? ` (${hero.rebuys} rebuy${hero.rebuys > 1 ? 's' : ''})` : ''}`,
     `- Playstyle: ${s.playstyleLabel} | VPIP: ${s.vpipPct}% | PFR: ${s.pfrPct}% | Flops Seen: ${s.flopsSeenPct}%`,
     `- Preflop Fold Rate: ${s.actualPreflopFoldPct}% vs ${s.recommendedPreflopFoldPct}% recommended for the exact hands/positions dealt`,
@@ -1145,7 +1152,7 @@ export function buildAiSessionSummary({
       const acc = d.total ? `${Math.round((d.accurate / d.total) * 100)}%` : '—';
       return `- ${st.toUpperCase()}: ${d.accurate}/${d.total} solid (${acc}) | Fold rate: ${s.streetFoldPct[st]}%`;
     }),
-    `- Mistakes: Incorrect calls ${s.mistakes.incorrect_call} | Incorrect folds ${s.mistakes.incorrect_fold} | Missed value ${s.mistakes.missed_value} | Unnecessary bluffs ${s.mistakes.unnecessary_bluff} | Draw mistakes ${s.mistakes.draw_mistake} | Loose preflop ${s.mistakes.loose_preflop} | Open-limps ${s.mistakes.open_limp} | Overvalued pairs ${s.mistakes.overvalued_pair}`
+    `- Mistakes: Incorrect calls ${s.mistakes.incorrect_call} | Incorrect folds ${s.mistakes.incorrect_fold} | Missed value ${s.mistakes.missed_value} | Unnecessary bluffs ${s.mistakes.unnecessary_bluff} | Draw mistakes ${s.mistakes.draw_mistake} | Loose preflop ${s.mistakes.loose_preflop} | Open-limps ${s.mistakes.open_limp} | Overlimp mistakes ${s.mistakes.overlimp_mistake || 0} | Overvalued pairs ${s.mistakes.overvalued_pair}`
   ];
 
   const posEntries = Object.entries(s.byPosition || {});

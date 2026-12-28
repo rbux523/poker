@@ -9,6 +9,8 @@ import { createDeck, createSeededRng, randomInt } from './deck.js';
 import { evaluateScoreFast } from './evaluator.js';
 
 const FULL_DECK = createDeck();
+const EQUITY_CACHE = new Map();
+const MAX_EQUITY_CACHE = 96;
 
 /**
  * Computes exact pot odds and required equity to call.
@@ -110,6 +112,7 @@ export function scoreStartingHand(c1, c2) {
 export function estimateOpponentRangePercent(opponent, preflopActionType = 'call', betLevel = null) {
   const vpip = opponent?.profile?.vpip ?? 0.42;
   const pfr = opponent?.profile?.pfr ?? 0.10;
+  const callRaise = opponent?.profile?.callRaise ?? 0.60;
   const level = betLevel ?? opponent?.preflopBetLevel ?? null;
 
   if (level >= 5 && (preflopActionType === 'reraise' || preflopActionType === 'allin_raise')) {
@@ -120,16 +123,23 @@ export function estimateOpponentRangePercent(opponent, preflopActionType = 'call
     // 4-bet range: narrow premium range (approx. QQ+, AK, JJ — ~3.5-8.5%)
     return Math.max(0.035, Math.min(0.09, pfr * 0.55 + 0.025));
   }
-  if (preflopActionType === 'reraise' || preflopActionType === 'allin_raise' || level === 3) {
+  if (preflopActionType === 'reraise' || preflopActionType === 'allin_raise') {
     // 3-bet range: strong linear/premium range (~4.5-16%)
     return Math.max(0.045, Math.min(0.16, pfr * 0.75 + 0.025));
   }
-  if (preflopActionType === 'raise' || level === 2) {
+  if (preflopActionType === 'raise') {
     return Math.max(0.08, Math.min(0.32, pfr * 1.25));
   }
   if (preflopActionType === 'limp') {
-    // Limpers have a capped range: wide, typically excluding top ~5% premiums
-    return Math.max(0.25, Math.min(0.75, vpip * 1.1));
+    // Limpers have a capped range: wide, typically excluding top ~4% premiums
+    return Math.max(0.25, Math.min(0.78, vpip * 1.05));
+  }
+  // Calling a preflop raise / 3-bet narrows even a loose opponent's range relative to limping
+  if (preflopActionType === 'call' && level >= 3) {
+    return Math.max(0.08, Math.min(0.35, vpip * (0.28 + 0.25 * callRaise)));
+  }
+  if (preflopActionType === 'call' && level === 2) {
+    return Math.max(0.14, Math.min(0.62, vpip * (0.55 + 0.35 * callRaise)));
   }
   return Math.max(0.18, Math.min(0.70, vpip));
 }
@@ -149,10 +159,340 @@ export function buildDeterministicEquitySeed({ heroCards = [], board = [], pot =
 }
 
 /**
- * Builds candidate 2-card combos from remaining deck matching an opponent's estimated
- * preflop range percentile (top `pct` of starting hands; capped if they only limped).
+ * Fast lightweight postflop hand/draw bucket classifier for a candidate 2-card
+ * opponent combo on a given visible street board (3, 4, or 5 cards).
  */
-function buildRangePool(remainingDeck, pct, capped = false) {
+function classifyCandidateComboFast(c1, c2, streetBoard) {
+  const n = streetBoard.length;
+  const isRiver = n >= 5;
+  const hiR = c1.rank >= c2.rank ? c1.rank : c2.rank;
+  const loR = c1.rank >= c2.rank ? c2.rank : c1.rank;
+  const isPP = hiR === loR;
+
+  // Board statistics
+  const suitCounts = [0, 0, 0, 0];
+  const suitIdx = { s: 0, h: 1, d: 2, c: 3 };
+  const boardRankCounts = new Map();
+  let topBoardRank = 0;
+  let secondBoardRank = 0;
+  for (let i = 0; i < n; i++) {
+    const bc = streetBoard[i];
+    suitCounts[suitIdx[bc.suit]]++;
+    boardRankCounts.set(bc.rank, (boardRankCounts.get(bc.rank) || 0) + 1);
+    if (bc.rank > topBoardRank) {
+      secondBoardRank = topBoardRank;
+      topBoardRank = bc.rank;
+    } else if (bc.rank > secondBoardRank && bc.rank !== topBoardRank) {
+      secondBoardRank = bc.rank;
+    }
+  }
+
+  // Exact hand category via fast evaluator (base-15 packing: category * 15^5)
+  const SCORE_CAT_BASE = 759375; // 15 ** 5
+  const score = evaluateScoreFast([c1, c2, ...streetBoard]);
+  const cat = Math.floor(score / SCORE_CAT_BASE); // 0=HC, 1=Pair, 2=2P, 3=Trips, 4=Str, 5=Flush, 6=FH, 7=Quads, 8=SF
+
+  // Check if a made flush/straight/trips/pair actually uses at least one hole card
+  if (cat >= 6) return 'flush_or_better';
+  if (cat === 5) {
+    // Ensure opponent holds at least one card of the flush suit (not purely a 5-card board flush)
+    const maxBS = Math.max(suitCounts[0], suitCounts[1], suitCounts[2], suitCounts[3]);
+    if (maxBS === 5) {
+      const fSuit = suitCounts.indexOf(5);
+      const uses = suitIdx[c1.suit] === fSuit || suitIdx[c2.suit] === fSuit;
+      return uses ? 'flush_or_better' : 'air';
+    }
+    return 'flush_or_better';
+  }
+  if (cat === 4) {
+    // Check if board alone already has a 5-card straight
+    if (n === 5 && Math.floor(evaluateScoreFast(streetBoard) / SCORE_CAT_BASE) === 4 && score === evaluateScoreFast(streetBoard)) {
+      return 'air';
+    }
+    return 'straight';
+  }
+  if (cat === 3) {
+    // Board trips vs personal set/trips
+    const hasBoardTrips = [...boardRankCounts.values()].some((v) => v >= 3);
+    if (hasBoardTrips && !boardRankCounts.has(c1.rank) && !boardRankCounts.has(c2.rank)) {
+      return 'air';
+    }
+    return 'set_or_trips';
+  }
+  if (cat === 2) {
+    const c1Hits = boardRankCounts.has(c1.rank);
+    const c2Hits = boardRankCounts.has(c2.rank);
+    if (!isPP && c1Hits && c2Hits) return 'genuine_two_pair';
+    const boardPairCount = [...boardRankCounts.values()].filter((v) => v >= 2).length;
+    if (boardPairCount >= 2 && !c1Hits && !c2Hits && !isPP) return 'air';
+    // Distinguish top-pair/overpair + board pair vs low-pair + board pair
+    const unpairedTop = [...boardRankCounts.entries()]
+      .filter(([, cnt]) => cnt === 1)
+      .map(([r]) => r)
+      .sort((a, b) => b - a)[0] || 0;
+    const heroPairedRank = isPP ? hiR : (c1Hits ? c1.rank : c2.rank);
+    return heroPairedRank >= unpairedTop ? 'shared_two_pair' : 'low_shared_two_pair';
+  }
+  if (cat === 1) {
+    const c1Hits = boardRankCounts.has(c1.rank);
+    const c2Hits = boardRankCounts.has(c2.rank);
+    if (!isPP && !c1Hits && !c2Hits) {
+      // Board pair only — fall through to draw/air check!
+    } else if (isPP) {
+      if (hiR > topBoardRank) return 'overpair';
+      if (hiR > secondBoardRank) return 'middle_or_second_pair';
+      return 'weak_pair';
+    } else {
+      const pairedRank = c1Hits ? c1.rank : c2.rank;
+      const kicker = c1Hits ? c2.rank : c1.rank;
+      if (pairedRank === topBoardRank) {
+        return kicker >= 11 ? 'top_pair_strong' : 'top_pair_weak';
+      }
+      if (pairedRank === secondBoardRank) return 'middle_or_second_pair';
+      return 'weak_pair';
+    }
+  }
+
+  // On river, no draws remain
+  if (isRiver) return 'air';
+
+  // Fast draw detection (flop or turn)
+  const s1 = suitIdx[c1.suit];
+  const s2 = suitIdx[c2.suit];
+  if (s1 === s2 && suitCounts[s1] === 2) return 'strong_draw'; // 2-card flush draw!
+  if ((suitCounts[s1] === 3) || (suitCounts[s2] === 3)) return 'one_card_flush_draw';
+
+  // Check straight draw (OESD vs gutshot)
+  const rankMask = new Set([c1.rank, c2.rank]);
+  for (let i = 0; i < n; i++) rankMask.add(streetBoard[i].rank);
+  if (rankMask.has(14)) rankMask.add(1);
+  let fourCardWindows = 0;
+  let hasOesd = false;
+  for (let start = 1; start <= 10; start++) {
+    let hit = 0;
+    for (let r = start; r < start + 5; r++) {
+      if (rankMask.has(r)) hit++;
+    }
+    if (hit === 4) {
+      fourCardWindows++;
+      // Interior 4 consecutive (e.g. 6-7-8-9) triggers two adjacent 5-card windows -> OESD!
+    }
+  }
+  if (fourCardWindows >= 2) hasOesd = true;
+  if (hasOesd) return 'strong_draw';
+  if (fourCardWindows === 1) return 'weak_draw';
+  return 'air';
+}
+
+/**
+ * Returns probabilistic likelihood P(action | bucket, context) for an opponent's
+ * observed postflop action. Keeps small non-zero tails so unusual lines remain possible.
+ */
+function postflopActionLikelihood(bucket, {
+  actionType,
+  betPct = 0.5,
+  isAllIn = false,
+  street = 'flop',
+  multiwayCount = 2,
+  facingRaise = false,
+  heroRaisedPriorStreet = false,
+  boardFlushPossible = false,
+  profile = null
+}) {
+  const bluffFreq = profile?.bluffFreq ?? 0.08;
+  const weakPairCall = profile?.weakPairCall ?? 0.72;
+  const drawChase = profile?.drawChase ?? 0.80;
+  const agg = profile?.postflopAggression ?? 0.25;
+  const isRiver = street === 'river';
+  const isTinyCommittedAllIn = isAllIn && betPct < 0.25;
+  const isHeavy = betPct >= 0.50 || (isAllIn && betPct >= 0.35);
+
+  // High VPIP NEVER inflates bluff frequency for passive calling stations!
+  const multiwayBluffDamp = multiwayCount >= 3 ? 0.28 : multiwayCount === 2 ? 0.50 : 1.0;
+  const sizeBluffDamp = betPct >= 0.60 ? 0.60 : betPct >= 0.40 ? 0.80 : 1.0;
+  const bluffW = Math.max(0.01, Math.min(0.28, bluffFreq * multiwayBluffDamp * sizeBluffDamp));
+
+  if (actionType === 'raise' || actionType === 'reraise' || actionType === 'allin_raise') {
+    const raiseTable = {
+      flush_or_better: 1.0,
+      straight: 0.96,
+      set_or_trips: 0.96,
+      genuine_two_pair: 0.92,
+      shared_two_pair: 0.42,
+      overpair: 0.36,
+      top_pair_strong: 0.24,
+      top_pair_weak: 0.06,
+      middle_or_second_pair: 0.025,
+      weak_pair: 0.015,
+      strong_draw: isRiver ? bluffW * 0.5 : Math.min(0.35, 0.12 + agg * 0.45),
+      one_card_flush_draw: isRiver ? bluffW * 0.4 : 0.05,
+      weak_draw: isRiver ? bluffW * 0.4 : 0.03,
+      air: bluffW * 0.45
+    };
+    return raiseTable[bucket] ?? bluffW * 0.5;
+  }
+
+  if (actionType === 'bet' || actionType === 'allin_bet') {
+    // A tiny pot-committed all-in (<25% pot) puts in nearly all continuing pairs, not only monsters!
+    if (isTinyCommittedAllIn) {
+      const committedTable = {
+        flush_or_better: 1.0,
+        straight: 0.98,
+        set_or_trips: 0.98,
+        genuine_two_pair: 0.96,
+        shared_two_pair: 0.90,
+        low_shared_two_pair: 0.72,
+        overpair: 0.92,
+        top_pair_strong: 0.90,
+        top_pair_weak: 0.78,
+        middle_or_second_pair: 0.60,
+        weak_pair: 0.38,
+        strong_draw: isRiver ? Math.max(0.20, bluffW * 3) : 0.75,
+        one_card_flush_draw: isRiver ? Math.max(0.15, bluffW * 2) : 0.55,
+        weak_draw: isRiver ? Math.max(0.10, bluffW * 2) : 0.35,
+        air: Math.max(0.08, bluffW * 2)
+      };
+      return committedTable[bucket] ?? 0.15;
+    }
+
+    const highStrengthLead =
+      (heroRaisedPriorStreet && isHeavy) ||
+      (boardFlushPossible && isHeavy && multiwayCount >= 2) ||
+      (street === 'turn' && isHeavy && multiwayCount >= 3);
+
+    if (highStrengthLead) {
+      const leadTable = {
+        flush_or_better: 1.0,
+        straight: 0.92,
+        set_or_trips: 0.92,
+        genuine_two_pair: 0.88,
+        shared_two_pair: 0.55,
+        low_shared_two_pair: 0.16,
+        overpair: 0.55,
+        top_pair_strong: 0.52,
+        top_pair_weak: 0.26,
+        middle_or_second_pair: 0.08,
+        weak_pair: 0.03,
+        strong_draw: isRiver ? bluffW : Math.min(0.35, 0.14 + agg * 0.4),
+        one_card_flush_draw: isRiver ? bluffW : 0.10,
+        weak_draw: isRiver ? bluffW : 0.04,
+        air: bluffW
+      };
+      return leadTable[bucket] ?? bluffW;
+    }
+
+    const betTable = {
+      flush_or_better: 0.96,
+      straight: 0.94,
+      set_or_trips: 0.94,
+      genuine_two_pair: 0.92,
+      shared_two_pair: 0.78,
+      overpair: 0.78,
+      top_pair_strong: 0.74,
+      top_pair_weak: isHeavy ? 0.30 : 0.48,
+      middle_or_second_pair: isHeavy ? 0.12 : 0.28,
+      weak_pair: isHeavy ? 0.035 : 0.09,
+      strong_draw: isRiver ? bluffW : Math.min(0.42, 0.18 + agg * 0.5),
+      one_card_flush_draw: isRiver ? bluffW : 0.12,
+      weak_draw: isRiver ? bluffW : 0.07,
+      air: bluffW
+    };
+    return betTable[bucket] ?? bluffW;
+  }
+
+  if (actionType === 'call') {
+    const streetDamp = street === 'river' ? 0.55 : street === 'turn' ? 0.72 : 1.0;
+    const sizeDamp = betPct >= 0.60 ? 0.42 : betPct >= 0.45 ? 0.68 : 1.0;
+    const multiDamp = multiwayCount >= 3 && isHeavy ? 0.55 : 1.0;
+    const flushDamp = boardFlushPossible && isHeavy && multiwayCount >= 2 ? 0.55 : 1.0;
+    const raiseDamp = facingRaise ? (betPct >= 0.45 ? 0.40 : 0.68) : 1.0;
+    const weakCall = Math.max(0.02, weakPairCall * streetDamp * sizeDamp * multiDamp * flushDamp * raiseDamp);
+    const drawCall = isRiver ? 0.01 : Math.max(0.10, drawChase * (betPct >= 0.75 ? 0.62 : 1.0) * (facingRaise ? 0.70 : 1.0));
+
+    const callTable = {
+      flush_or_better: 1.0,
+      straight: 0.96,
+      set_or_trips: 0.96,
+      genuine_two_pair: 0.94,
+      shared_two_pair: facingRaise ? 0.72 : 0.80 * flushDamp,
+      low_shared_two_pair: weakCall * 0.75,
+      overpair: facingRaise ? 0.78 : 0.86 * flushDamp,
+      top_pair_strong: facingRaise ? (betPct >= 0.45 ? 0.68 : 0.84) : 0.86 * flushDamp,
+      top_pair_weak: facingRaise ? (betPct >= 0.45 ? 0.42 : 0.68) : Math.max(0.24, weakCall * 1.15),
+      middle_or_second_pair: weakCall * 0.80,
+      weak_pair: weakCall * 0.45,
+      strong_draw: drawCall,
+      one_card_flush_draw: drawCall * 0.62,
+      weak_draw: drawCall * (betPct >= 0.50 ? 0.18 : 0.42),
+      air: isHeavy ? 0.008 : 0.025
+    };
+    return callTable[bucket] ?? 0.02;
+  }
+
+  // Check: passive opponents frequently check flushes/trips OOP on river after big turn action
+  if (actionType === 'check') {
+    if (bucket === 'flush_or_better' || bucket === 'set_or_trips' || bucket === 'straight') return isRiver ? 0.82 : 0.65;
+    if (bucket === 'genuine_two_pair') return isRiver ? 0.85 : 0.72;
+    return 0.95;
+  }
+
+  return 1.0;
+}
+
+/**
+ * Computes an opponent's calling probability against a hypothetical Hero value bet
+ * of size `betFraction` (e.g., 0.65 = 65% pot) on the current board (Section 7).
+ */
+function hypotheticalCallProbability(bucket, {
+  betFraction = 0.60,
+  street = 'river',
+  profile = null,
+  boardDanger = false
+}) {
+  const weakPairCall = profile?.weakPairCall ?? 0.72;
+  const drawChase = profile?.drawChase ?? 0.80;
+  const sensitivity = profile?.betSizeSensitivity ?? 0.45;
+  const isRiver = street === 'river';
+
+  // Even calling stations fold more often against big bets on scary boards
+  const sizePenalty = Math.max(0.18, 1 - Math.max(0, betFraction - 0.30) * (0.55 + sensitivity * 0.55));
+  const dangerPenalty = boardDanger ? 0.48 : 1.0;
+
+  const table = {
+    flush_or_better: 0.98,
+    straight: 0.96,
+    set_or_trips: 0.96,
+    genuine_two_pair: 0.90,
+    shared_two_pair: boardDanger ? 0.38 * sizePenalty : 0.76 * sizePenalty,
+    low_shared_two_pair: boardDanger ? 0.12 * sizePenalty : 0.36 * sizePenalty,
+    overpair: 0.74 * sizePenalty * dangerPenalty,
+    top_pair_strong: 0.76 * sizePenalty * dangerPenalty,
+    top_pair_weak: Math.min(0.80, (0.50 + weakPairCall * 0.30) * sizePenalty * dangerPenalty),
+    middle_or_second_pair: Math.min(0.68, weakPairCall * 0.68 * sizePenalty * dangerPenalty),
+    weak_pair: Math.min(0.45, weakPairCall * 0.38 * sizePenalty * dangerPenalty),
+    strong_draw: isRiver ? 0.01 : Math.min(0.90, drawChase * sizePenalty),
+    one_card_flush_draw: isRiver ? 0.01 : Math.min(0.65, drawChase * 0.55 * sizePenalty),
+    weak_draw: isRiver ? 0.01 : Math.min(0.35, drawChase * 0.25 * sizePenalty),
+    air: 0.01
+  };
+  return Math.max(0.005, Math.min(0.99, table[bucket] ?? 0.02));
+}
+
+/**
+ * Builds an action-conditioned weighted range pool for one opponent using ONLY
+ * public information (preflop action, bet level, and every postflop action observed).
+ */
+function buildWeightedRangePool(remainingDeck, opponent, {
+  board = [],
+  allActionsSoFar = [],
+  heroSeat = 0,
+  activeOpponentCount = 1
+} = {}) {
+  const actionType = opponent?.preflopAction || opponent?.lastAction?.type || 'call';
+  const betLevel = opponent?.preflopBetLevel || null;
+  const pct = estimateOpponentRangePercent(opponent, actionType, betLevel);
+  const capped = actionType === 'limp';
+
   const scored = [];
   for (let i = 0; i < remainingDeck.length; i++) {
     for (let j = i + 1; j < remainingDeck.length; j++) {
@@ -162,48 +502,171 @@ function buildRangePool(remainingDeck, pct, capped = false) {
     }
   }
   scored.sort((a, b) => b.s - a.s);
-  const startIdx = capped ? Math.floor(scored.length * 0.04) : 0;
-  const endIdx = Math.max(startIdx + 12, Math.min(scored.length, Math.floor(scored.length * pct)));
-  return scored.slice(startIdx, endIdx);
+
+  const capCut = capped ? Math.floor(scored.length * 0.04) : 0;
+  const endIdx = Math.max(capCut + 18, Math.min(scored.length, Math.floor(scored.length * pct)));
+
+  // Collect observed postflop actions for this opponent grouped by street
+  const oppSeat = opponent?.seat;
+  const postflopStreets = ['flop', 'turn', 'river'];
+  const oppPostflopActs = [];
+  if (board.length >= 3 && oppSeat !== undefined && Array.isArray(allActionsSoFar) && allActionsSoFar.length > 0) {
+    let heroRaisedStreet = null;
+    for (const st of postflopStreets) {
+      const stLen = st === 'flop' ? 3 : st === 'turn' ? 4 : 5;
+      if (board.length < stLen) break;
+      const stActs = allActionsSoFar.filter((a) => a.street === st);
+      let sawAggThisStreet = 0;
+      let boardFlushPossible = false;
+      const sb = board.slice(0, stLen);
+      const sCounts = { s: 0, h: 0, d: 0, c: 0 };
+      for (const c of sb) sCounts[c.suit]++;
+      boardFlushPossible = Math.max(sCounts.s, sCounts.h, sCounts.d, sCounts.c) >= 3;
+
+      for (const a of stActs) {
+        const isAgg = ['bet', 'raise', 'reraise', 'allin_bet', 'allin_raise'].includes(a.type);
+        if (a.seat === oppSeat && ['bet', 'raise', 'reraise', 'allin_bet', 'allin_raise', 'call', 'check'].includes(a.type)) {
+          const priorPot = Math.max(1, a.potBefore || 100);
+          const wagerAmt = a.amount || a.toAmount || 0;
+          oppPostflopActs.push({
+            street: st,
+            boardLen: stLen,
+            actionType: a.type,
+            betPct: wagerAmt > 0 ? wagerAmt / priorPot : 0,
+            isAllIn: Boolean(a.isAllIn || a.type === 'allin_bet' || a.type === 'allin_raise'),
+            facingRaise: sawAggThisStreet >= 2,
+            heroRaisedPriorStreet: heroRaisedStreet !== null && heroRaisedStreet !== st,
+            boardFlushPossible
+          });
+        }
+        if (isAgg) {
+          sawAggThisStreet++;
+          if (a.seat === heroSeat && (a.type === 'raise' || a.type === 'reraise' || a.type === 'allin_raise')) {
+            heroRaisedStreet = st;
+          }
+        }
+      }
+    }
+  }
+
+  // Assign probabilistic weights to every candidate combo
+  const entries = [];
+  let totalWeight = 0;
+  for (let idx = 0; idx < endIdx; idx++) {
+    const item = scored[idx];
+    // Preflop weight: capped limpers keep a small 0.15 tail on top premiums (never rigid 0)
+    let w = idx < capCut ? 0.15 : 1.0;
+
+    for (let aIdx = 0; aIdx < oppPostflopActs.length; aIdx++) {
+      const act = oppPostflopActs[aIdx];
+      const sb = board.slice(0, act.boardLen);
+      const bucket = classifyCandidateComboFast(item.c1, item.c2, sb);
+      w *= postflopActionLikelihood(bucket, {
+        ...act,
+        multiwayCount: activeOpponentCount,
+        profile: opponent?.profile
+      });
+    }
+
+    if (w > 1e-6) {
+      totalWeight += w;
+      entries.push({ c1: item.c1, c2: item.c2, weight: w, cumWeight: totalWeight });
+    }
+  }
+
+  // Defensive fallback if weights ever collapse
+  if (entries.length === 0) {
+    const fallback = scored.slice(0, Math.min(24, scored.length));
+    let sum = 0;
+    for (const item of fallback) {
+      sum += 1;
+      entries.push({ c1: item.c1, c2: item.c2, weight: 1, cumWeight: sum });
+    }
+    totalWeight = sum;
+  }
+
+  const levelTag = betLevel >= 3 && (actionType === 'reraise' || actionType === 'allin_raise') ? `${betLevel}-bet` : actionType;
+  const postTag = oppPostflopActs.length
+    ? ` → ${oppPostflopActs.map((a) => `${a.street} ${a.actionType}`).join(', ')}`
+    : '';
+  const summary = `${opponent?.name || 'Opponent'} (${levelTag}: ~${Math.round(pct * 100)}%${capped ? ' capped' : ''}${postTag})`;
+
+  return { entries, totalWeight, summary, postflopConditioned: oppPostflopActs.length > 0 };
+}
+
+function sampleWeightedCombo(pool, rng) {
+  const target = (rng ? rng() : Math.random()) * pool.totalWeight;
+  let lo = 0;
+  let hi = pool.entries.length - 1;
+  while (lo < hi) {
+    const mid = (lo + hi) >>> 1;
+    if (pool.entries[mid].cumWeight < target) lo = mid + 1;
+    else hi = mid;
+  }
+  return pool.entries[lo];
+}
+
+function buildCacheKey({ heroCards, board, opponents, allActionsSoFar, eligiblePots, iterations, seed, extra = '' }) {
+  const hc = heroCards.map((c) => c.code).join('');
+  const bd = board.map((c) => c.code).join('');
+  const op = opponents
+    .map((o) => `${o.seat ?? ''}:${o.preflopAction ?? ''}:${o.preflopBetLevel ?? ''}:${o.profile?.vpip ?? ''}:${o.profile?.bluffFreq ?? ''}`)
+    .join(',');
+  const ac = (allActionsSoFar || [])
+    .filter((a) => a.street !== 'preflop')
+    .map((a) => `${a.street[0]}${a.seat}${a.type[0]}${a.amount || 0}`)
+    .join('.');
+  const ep = (eligiblePots || []).map((p) => `${p.amount}:${p.eligibleSeats?.join('-')}`).join(';');
+  return `${hc}|${bd}|${op}|${ac}|${ep}|${iterations}|${seed ?? ''}|${extra}`;
 }
 
 /**
- * Estimates Hero's equity against plausible opponent RANGES using ONLY public information
- * available at the decision point. Safe for decision coaching!
+ * Estimates Hero's equity against plausible ACTION-CONDITIONED opponent ranges
+ * using ONLY public information available at the decision point.
+ * Safe for decision coaching!
  */
 export function estimateRangeEquity({
   heroCards,
   board = [],
   opponents = [],
+  allActionsSoFar = [],
   heroSeat = 0,
   eligiblePots = null,
-  iterations = 450,
+  iterations = 600,
   seed = null
 }) {
   if (!heroCards || heroCards.length !== 2) {
-    return { equity: 0, winRate: 0, tieRate: 0, iterations: 0, mode: 'range' };
+    return { equity: 0, winRate: 0, tieRate: 0, iterations: 0, stdErrorPct: 0, mode: 'range' };
   }
   const oppCount = Math.max(1, Math.min(6, opponents.length || 1));
-  const rng = seed !== null ? createSeededRng(seed) : null;
+  const cacheKey = seed !== null
+    ? buildCacheKey({ heroCards, board, opponents, allActionsSoFar, eligiblePots, iterations, seed })
+    : null;
+  if (cacheKey && EQUITY_CACHE.has(cacheKey)) {
+    return EQUITY_CACHE.get(cacheKey);
+  }
 
+  const rng = seed !== null ? createSeededRng(seed) : null;
   const dead = new Set([...heroCards, ...board].map((c) => c.code));
   const remaining = FULL_DECK.filter((c) => !dead.has(c.code));
 
-  // Build range pools per opponent from public info ONLY (never hidden hole cards)
+  // Build action-conditioned weighted range pools per opponent from public info ONLY
   const pools = [];
   const oppSeats = [];
   const rangeSummaries = [];
+  let anyPostflopConditioned = false;
   for (let i = 0; i < oppCount; i++) {
     const opp = opponents[i] || {};
-    const actionType = opp.preflopAction || opp.lastAction?.type || 'call';
-    const betLevel = opp.preflopBetLevel || null;
-    const pct = estimateOpponentRangePercent(opp, actionType, betLevel);
-    const capped = actionType === 'limp';
-    pools.push(buildRangePool(remaining, pct, capped));
+    const pool = buildWeightedRangePool(remaining, opp, {
+      board,
+      allActionsSoFar,
+      heroSeat,
+      activeOpponentCount: oppCount
+    });
+    if (pool.postflopConditioned) anyPostflopConditioned = true;
+    pools.push(pool);
     oppSeats.push(opp.seat ?? (i + 1));
-    const oppName = opp.name || `Opponent ${i + 1}`;
-    const levelTag = betLevel >= 3 && (actionType === 'reraise' || actionType === 'allin_raise') ? `${betLevel}-bet` : actionType;
-    rangeSummaries.push(`${oppName} (${levelTag}: ~${Math.round(pct * 100)}%${capped ? ' capped' : ''})`);
+    rangeSummaries.push(pool.summary);
   }
 
   const useSidePots = Array.isArray(eligiblePots) && eligiblePots.length > 1;
@@ -219,17 +682,58 @@ export function estimateRangeEquity({
   const hero7 = new Array(7);
   const opp7 = new Array(7);
 
+  // Exact enumeration on river heads-up! Zero Monte Carlo sampling noise!
+  let exactEnumeration = false;
+  if (needBoard === 0 && oppCount === 1 && !useSidePots) {
+    exactEnumeration = true;
+    const heroScore = evaluateScoreFast([...heroCards, ...board]);
+    const pool = pools[0];
+    let wWin = 0;
+    let wTie = 0;
+    let wTot = 0;
+    for (let i = 0; i < pool.entries.length; i++) {
+      const e = pool.entries[i];
+      const oppScore = evaluateScoreFast([e.c1, e.c2, ...board]);
+      wTot += e.weight;
+      if (heroScore > oppScore) wWin += e.weight;
+      else if (heroScore === oppScore) wTie += e.weight;
+    }
+    const denom = Math.max(1e-9, wTot);
+    const equity = (wWin + 0.5 * wTie) / denom;
+    const result = {
+      equity,
+      equityPct: Number((equity * 100).toFixed(1)),
+      winRate: wWin / denom,
+      tieRate: wTie / denom,
+      iterations: pool.entries.length,
+      exact: true,
+      stdErrorPct: 0,
+      opponentCount: 1,
+      actionConditioned: anyPostflopConditioned,
+      rangeSummaries,
+      sidePotWeighted: false,
+      methodology: `Exact weighted evaluation across ${pool.entries.length} plausible opponent combos (excluding your cards & board, never using hidden cards) against action-conditioned range: ${rangeSummaries.join('; ')}. Range-model uncertainty still applies.`,
+      mode: 'range',
+      label: `Range equity vs 1 action-conditioned range (exact over ${pool.entries.length} combos)`
+    };
+    if (cacheKey) {
+      if (EQUITY_CACHE.size >= MAX_EQUITY_CACHE) EQUITY_CACHE.clear();
+      EQUITY_CACHE.set(cacheKey, result);
+    }
+    return result;
+  }
+
   for (let iter = 0; iter < iterations; iter++) {
     const used = new Set();
     const oppHands = [];
 
-    // Sample non-overlapping opponent hands from their range pools
+    // Sample non-overlapping opponent hands from their action-conditioned weighted pools
     let samplingOk = true;
     for (let o = 0; o < oppCount; o++) {
       const pool = pools[o];
       let picked = null;
-      for (let attempt = 0; attempt < 25; attempt++) {
-        const cand = pool[randomInt(pool.length, rng)];
+      for (let attempt = 0; attempt < 30; attempt++) {
+        const cand = sampleWeightedCombo(pool, rng);
         if (!used.has(cand.c1.id) && !used.has(cand.c2.id)) {
           picked = cand;
           used.add(cand.c1.id);
@@ -304,20 +808,205 @@ export function estimateRangeEquity({
   const total = Math.max(1, completedIters);
   const rawEquity = (wins + ties * 0.5) / total;
   const equity = useSidePots && totalEligiblePot > 0 ? potWeightedShareSum / total : rawEquity;
-  const methodology = `Approximate Monte Carlo estimate (${total} random board/hand samples, excluding your hole cards and visible board, never using hidden opponent cards) vs ${oppCount} opponent range${oppCount > 1 ? 's' : ''} estimated from public VPIP/PFR & actions: ${rangeSummaries.join('; ')}.${useSidePots ? ' Weighted across main and side pots Hero is eligible to win.' : ' Does not model future betting or equity realization.'}`;
-  return {
+  const stdErrorPct = Number((Math.sqrt(Math.max(0, equity * (1 - equity)) / total) * 100).toFixed(1));
+  const methodology = `Approximate Monte Carlo estimate (${total} samples, ±${stdErrorPct}% sampling SE, excluding your hole cards & visible board, never using hidden opponent cards) vs ${oppCount} public ${anyPostflopConditioned ? 'action-conditioned ' : ''}opponent range${oppCount > 1 ? 's' : ''}: ${rangeSummaries.join('; ')}.${useSidePots ? ' Weighted across main and side pots Hero is eligible to win.' : ''} Range-model assumptions carry more uncertainty than simulation noise.`;
+
+  const result = {
     equity,
     equityPct: Number((equity * 100).toFixed(1)),
     winRate: wins / total,
     tieRate: ties / total,
     iterations: total,
+    exact: exactEnumeration,
+    stdErrorPct,
     opponentCount: oppCount,
+    actionConditioned: anyPostflopConditioned,
     rangeSummaries,
     sidePotWeighted: useSidePots,
     methodology,
     mode: 'range',
-    label: `Approx. equity vs ${oppCount} public opponent range${oppCount > 1 ? 's' : ''} (${total} samples)`
+    label: `Approx. equity vs ${oppCount} public opponent range${oppCount > 1 ? 's' : ''} (${total} samples, ±${stdErrorPct}%)`
   };
+
+  if (cacheKey) {
+    if (EQUITY_CACHE.size >= MAX_EQUITY_CACHE) EQUITY_CACHE.clear();
+    EQUITY_CACHE.set(cacheKey, result);
+  }
+  return result;
+}
+
+/**
+ * Evaluates a proposed Hero value bet by separating (Section 6 & 7):
+ * 1. Equity vs opponents' full action-conditioned ranges.
+ * 2. Equity strictly against the subset of opponent hands that would CALL the proposed bet size.
+ * 3. Estimated probability that all opponents fold to the proposed bet.
+ *
+ * Strictly uses public information only (never hidden opponent cards).
+ */
+export function estimateValueBetMetrics({
+  heroCards,
+  board = [],
+  opponents = [],
+  allActionsSoFar = [],
+  heroSeat = 0,
+  betFraction = 0.60,
+  boardDanger = false,
+  iterations = 450,
+  seed = null
+}) {
+  if (!heroCards || heroCards.length !== 2 || board.length < 3 || opponents.length === 0) {
+    return null;
+  }
+  // Only non-all-in opponents can actually call or fold to a proposed value bet!
+  const callableOpps = opponents.filter((o) => !o.allIn);
+  const targetOpps = callableOpps.length ? callableOpps : opponents;
+  const street = board.length >= 5 ? 'river' : board.length === 4 ? 'turn' : 'flop';
+  const oppCount = Math.min(5, targetOpps.length);
+  const cacheKey = seed !== null
+    ? buildCacheKey({ heroCards, board, opponents: targetOpps, allActionsSoFar, iterations, seed, extra: `vb:${betFraction.toFixed(2)}:${boardDanger ? 1 : 0}` })
+    : null;
+  if (cacheKey && EQUITY_CACHE.has(cacheKey)) {
+    return EQUITY_CACHE.get(cacheKey);
+  }
+
+  const rng = seed !== null ? createSeededRng(seed) : null;
+  const dead = new Set([...heroCards, ...board].map((c) => c.code));
+  const remaining = FULL_DECK.filter((c) => !dead.has(c.code));
+
+  const fullPools = [];
+  const callPools = [];
+  const oppFoldProbs = [];
+
+  for (let i = 0; i < oppCount; i++) {
+    const opp = targetOpps[i] || {};
+    const basePool = buildWeightedRangePool(remaining, opp, {
+      board,
+      allActionsSoFar,
+      heroSeat,
+      activeOpponentCount: oppCount
+    });
+    fullPools.push(basePool);
+
+    let callSum = 0;
+    const callEntries = [];
+    for (const e of basePool.entries) {
+      const bucket = classifyCandidateComboFast(e.c1, e.c2, board);
+      const pCall = hypotheticalCallProbability(bucket, {
+        betFraction,
+        street,
+        profile: opp.profile,
+        boardDanger
+      });
+      const cw = e.weight * pCall;
+      if (cw > 1e-6) {
+        callSum += cw;
+        callEntries.push({ c1: e.c1, c2: e.c2, weight: cw, cumWeight: callSum, bucket });
+      }
+    }
+    const callRate = Math.max(0.02, Math.min(0.98, callSum / Math.max(1e-9, basePool.totalWeight)));
+    oppFoldProbs.push(1 - callRate);
+    callPools.push({
+      entries: callEntries.length ? callEntries : basePool.entries,
+      totalWeight: callEntries.length ? callSum : basePool.totalWeight
+    });
+  }
+
+  // Joint probability that ALL opponents fold
+  const allFoldProb = oppFoldProbs.reduce((prod, fp) => prod * fp, 1);
+
+  // Sample equity strictly when AT LEAST ONE opponent calls (weighted by each opponent's calling range!)
+  let callWins = 0;
+  let callTies = 0;
+  let callIters = 0;
+  const needBoard = 5 - board.length;
+  const hero7 = new Array(7);
+  const opp7 = new Array(7);
+
+  for (let iter = 0; iter < iterations; iter++) {
+    const used = new Set();
+    // Pick which opponents call on this iteration (at least one caller conditioned on being called)
+    const callers = [];
+    for (let o = 0; o < oppCount; o++) {
+      const callProb = 1 - oppFoldProbs[o];
+      if ((rng ? rng() : Math.random()) < callProb) callers.push(o);
+    }
+    if (callers.length === 0) {
+      // Condition on being called: pick the opponent most likely to call (weighted)
+      let bestO = 0;
+      let bestP = -1;
+      for (let o = 0; o < oppCount; o++) {
+        if (1 - oppFoldProbs[o] > bestP) {
+          bestP = 1 - oppFoldProbs[o];
+          bestO = o;
+        }
+      }
+      callers.push(bestO);
+    }
+
+    const oppHands = [];
+    let ok = true;
+    for (const o of callers) {
+      let picked = null;
+      for (let attempt = 0; attempt < 25; attempt++) {
+        const cand = sampleWeightedCombo(callPools[o], rng);
+        if (!used.has(cand.c1.id) && !used.has(cand.c2.id)) {
+          picked = cand;
+          used.add(cand.c1.id);
+          used.add(cand.c2.id);
+          break;
+        }
+      }
+      if (!picked) { ok = false; break; }
+      oppHands.push(picked);
+    }
+    if (!ok) continue;
+
+    const runout = board.slice();
+    let drawn = 0;
+    while (drawn < needBoard) {
+      const card = remaining[randomInt(remaining.length, rng)];
+      if (!used.has(card.id)) {
+        used.add(card.id);
+        runout.push(card);
+        drawn++;
+      }
+    }
+
+    hero7[0] = heroCards[0];
+    hero7[1] = heroCards[1];
+    for (let k = 0; k < 5; k++) hero7[2 + k] = runout[k];
+    const heroScore = evaluateScoreFast(hero7);
+
+    let bestOpp = -1;
+    for (let o = 0; o < oppHands.length; o++) {
+      opp7[0] = oppHands[o].c1;
+      opp7[1] = oppHands[o].c2;
+      for (let k = 0; k < 5; k++) opp7[2 + k] = runout[k];
+      const s = evaluateScoreFast(opp7);
+      if (s > bestOpp) bestOpp = s;
+    }
+
+    callIters++;
+    if (heroScore > bestOpp) callWins++;
+    else if (heroScore === bestOpp) callTies++;
+  }
+
+  const denom = Math.max(1, callIters);
+  const equityWhenCalled = (callWins + 0.5 * callTies) / denom;
+  const result = {
+    equityWhenCalled,
+    equityWhenCalledPct: Number((equityWhenCalled * 100).toFixed(1)),
+    foldProb: allFoldProb,
+    foldProbPct: Number((allFoldProb * 100).toFixed(1)),
+    betFraction,
+    iterations: denom
+  };
+
+  if (cacheKey) {
+    if (EQUITY_CACHE.size >= MAX_EQUITY_CACHE) EQUITY_CACHE.clear();
+    EQUITY_CACHE.set(cacheKey, result);
+  }
+  return result;
 }
 
 /**

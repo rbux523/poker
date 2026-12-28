@@ -123,6 +123,27 @@ export const STRATEGY_SOURCES = {
     url: 'https://upswingpoker.com/podcast/ep6-flush-draws/',
     summary: 'Nut flush draws vs. weak/dominated flush draws, monotone board caution, and pair+flush draw play.'
   },
+  flush_turns_upswing: {
+    id: 'flush_turns_upswing',
+    category: 'Postflop & Exploitative',
+    title: 'Upswing Poker — Playing Flush-Completing Turns',
+    url: 'https://upswingpoker.com/playing-flush-completing-turns/',
+    summary: 'Reassessing one-pair hands and overpairs when a flush completes, especially facing multiway aggression.'
+  },
+  river_strategy_upswing: {
+    id: 'river_strategy_upswing',
+    category: 'Postflop & Exploitative',
+    title: 'Upswing Poker — River Strategy (Podcast Ep. 33)',
+    url: 'https://upswingpoker.com/podcast/ep33-river-strategy/',
+    summary: 'Evaluating value bets against an opponent’s calling range rather than their full range, and protecting showdown value.'
+  },
+  three_way_heuristics_gtowizard: {
+    id: 'three_way_heuristics_gtowizard',
+    category: 'Postflop & Exploitative',
+    title: 'GTO Wizard — Monkey in the Middle: 3-Way Pot Heuristics',
+    url: 'https://blog.gtowizard.com/monkey-in-the-middle-3-way-pot-heuristics/',
+    summary: 'How having players behind and multiple callers tightens continuing ranges and increases defensive burden.'
+  },
   reddit_limp_sc: {
     id: 'reddit_limp_sc',
     category: 'Community Discussion (Supplemental)',

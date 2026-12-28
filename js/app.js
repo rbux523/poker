@@ -1098,9 +1098,10 @@ class PokerTrainerApp {
           heroCards: snap.heroCards,
           board: snap.board,
           opponents: snap.opponentsInHand,
+          allActionsSoFar: snap.allActionsSoFar || snap.streetActions || [],
           heroSeat: snap.heroSeat ?? 0,
           eligiblePots: snap.heroEligiblePots?.length > 1 ? snap.heroEligiblePots : null,
-          iterations: 380,
+          iterations: 600,
           seed: buildDeterministicEquitySeed(snap)
         });
       }
@@ -1114,7 +1115,8 @@ class PokerTrainerApp {
         this.lastEquityMap[res.key] = res;
         const slot = this.el.reviewDecisions.querySelector(`[data-equity-slot="${res.key}"]`);
         if (slot) {
-          slot.innerHTML = `Est. Range Equity: <strong>${res.equityPct}%</strong> <span style="opacity:0.75;">(approx., ${res.iterations} sims)</span>`;
+          const seTxt = res.exact ? 'exact vs range' : `±${res.stdErrorPct ?? 2}% MC, ${res.iterations} sims`;
+          slot.innerHTML = `Est. Range Equity: <strong>${res.equityPct}%</strong> <span style="opacity:0.75;">(${seTxt})</span>`;
           if (res.methodology) slot.title = res.methodology;
         }
       }
