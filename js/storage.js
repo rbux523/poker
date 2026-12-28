@@ -22,7 +22,8 @@ export function createDefaultSettings() {
     heroCharacterName: null,
     opponents: TABLE_PRESETS.casual_home.opponents(),
     autoTopUp: true,
-    showFoldRunoutOption: true
+    showFoldRunoutOption: true,
+    showBroadcastOdds: true
   };
 }
 

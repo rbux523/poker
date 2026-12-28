@@ -1210,6 +1210,10 @@ html, body {
 }
 
 /* ---------- Post-Hand TV Broadcast Odds Panel ---------- */
+.review-decisions.hide-tv-odds .broadcast-panel {
+  display: none;
+}
+
 .broadcast-panel {
   background: linear-gradient(180deg, rgba(10, 18, 26, 0.72), rgba(14, 24, 34, 0.56));
   border: 1px solid rgba(217, 164, 65, 0.25);

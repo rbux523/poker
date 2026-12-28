@@ -372,6 +372,7 @@ class PokerTrainerApp {
       reviewOutcomeBanner: document.getElementById('review-outcome-banner'),
       reviewShowdownStrip: document.getElementById('review-showdown-strip'),
       reviewDecisions: document.getElementById('review-decisions'),
+      btnToggleTvOdds: document.getElementById('btn-toggle-tv-odds'),
       btnCopyAiReview: document.getElementById('btn-copy-ai-review'),
       btnCopyAiTable: document.getElementById('btn-copy-ai-table'),
       btnReviewClose: document.getElementById('btn-review-close'),
@@ -459,6 +460,12 @@ class PokerTrainerApp {
     this.el.btnReviewNext.addEventListener('click', () => this.dealNextHand());
     this.el.btnReviewNextBottom.addEventListener('click', () => this.dealNextHand());
 
+    this.el.btnToggleTvOdds.addEventListener('click', () => {
+      const next = this.persisted.settings.showBroadcastOdds === false;
+      this.persisted.settings.showBroadcastOdds = next;
+      savePersistedState(this.persisted);
+      this.applyBroadcastOddsVisibility();
+    });
     this.el.btnCopyAiReview.addEventListener('click', () => this.copyAiSummary(this.el.btnCopyAiReview));
     this.el.btnCopyAiTable.addEventListener('click', () => this.copyAiSummary(this.el.btnCopyAiTable));
 
@@ -1058,8 +1065,20 @@ class PokerTrainerApp {
         .join('');
     }
 
+    this.applyBroadcastOddsVisibility();
     this.el.reviewOverlay.classList.remove('hidden');
     this.updateAiSummaryBoxes();
+  }
+
+  applyBroadcastOddsVisibility() {
+    const show = this.persisted.settings.showBroadcastOdds !== false;
+    if (this.el.reviewDecisions) {
+      this.el.reviewDecisions.classList.toggle('hide-tv-odds', !show);
+    }
+    if (this.el.btnToggleTvOdds) {
+      this.el.btnToggleTvOdds.textContent = show ? 'Hide TV Odds' : 'Show TV Odds';
+      this.el.btnToggleTvOdds.setAttribute('aria-pressed', String(show));
+    }
   }
 
   async computeReviewEquitiesAsync(snapshots) {
