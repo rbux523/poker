@@ -1343,9 +1343,10 @@ function evaluatePostflopDecision(snapshot, rangeEquity) {
       const eqWhenCalledPct = valueBetMetrics?.equityWhenCalledPct ?? 55;
       const fullEqPct = resolvedEquity?.equityPct ?? null;
 
-      if (made.isSharedBoardTwoPair && (boardDanger || eqWhenCalled < 0.52 || (isRiver && multiStreetAggression >= 2))) {
+      const isNonTopSharedTwoPair = made.subType === 'second_pair_board_pair' || made.subType === 'low_pair_board_pair';
+      if (made.isSharedBoardTwoPair && (isNonTopSharedTwoPair || boardDanger || eqWhenCalled < 0.52 || (isRiver && multiStreetAggression >= 2))) {
         primary = 'check';
-        acceptable = eqWhenCalled >= 0.47 && !isMultiway ? ['bet'] : [];
+        acceptable = !isMultiway && !boardDanger && eqWhenCalled >= 0.47 ? ['bet'] : [];
         marginalActions = eqWhenCalled >= 0.36 && !acceptable.includes('bet') ? ['bet'] : [];
         principle = 'Distinguish shared-board two pair from genuine two pair and evaluate value bets against calling ranges';
         const eqDetail = fullEqPct !== null

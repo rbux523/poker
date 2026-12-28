@@ -501,22 +501,43 @@ export function classifyMadeHand(holeCards, board) {
         boardOnlyNote = 'Both pairs are on the community board; you only have a high-card kicker.';
       }
     } else if (hiOnBoard || loOnBoard) {
-      // One pair is on the board, hero made the other pair
+      // One pair is on the board, hero made the other pair — rank Hero's pair against ALL board ranks!
       isSharedBoardTwoPair = true;
       const heroPairRank = hiOnBoard ? loPair : hiPair;
-      const unpairedBoardRanks = uniqueBoardRanks.filter((r) => (boardRankCounts.get(r) || 0) === 1);
-      if (isPocketPair && h1.rank > (unpairedBoardRanks[0] || 0)) {
-        detailedCategory = 'Two Pair (Overpair + Board Pair)';
-        subType = 'overpair_board_pair';
-        strengthTier = 'strong';
-      } else if (heroPairRank === unpairedBoardRanks[0]) {
-        detailedCategory = 'Two Pair (Top Pair + Board Pair)';
-        subType = 'top_pair_board_pair';
-        strengthTier = 'strong';
+      if (isPocketPair) {
+        if (h1.rank > uniqueBoardRanks[0]) {
+          detailedCategory = 'Two Pair (Overpair + Board Pair)';
+          subType = 'overpair_board_pair';
+          strengthTier = 'strong';
+        } else if (uniqueBoardRanks.length >= 2 && h1.rank > uniqueBoardRanks[1]) {
+          detailedCategory = 'Two Pair (Second-Best Pocket Pair + Board Pair)';
+          subType = 'second_pair_board_pair';
+          strengthTier = 'medium';
+        } else {
+          detailedCategory = 'Two Pair (Low Pocket Pair + Board Pair)';
+          subType = 'low_pair_board_pair';
+          strengthTier = 'marginal';
+        }
       } else {
-        detailedCategory = 'Two Pair (Hero Pair + Board Pair)';
-        subType = 'pair_with_board_pair';
-        strengthTier = 'medium';
+        const pairIdx = uniqueBoardRanks.indexOf(heroPairRank);
+        const lastIdx = uniqueBoardRanks.length - 1;
+        if (pairIdx === 0) {
+          detailedCategory = 'Two Pair (Top Pair + Board Pair)';
+          subType = 'top_pair_board_pair';
+          strengthTier = 'strong';
+        } else if (pairIdx === 1) {
+          detailedCategory = 'Two Pair (Second Pair + Board Pair)';
+          subType = 'second_pair_board_pair';
+          strengthTier = 'medium';
+        } else if (pairIdx === lastIdx) {
+          detailedCategory = 'Two Pair (Bottom Pair + Board Pair)';
+          subType = 'low_pair_board_pair';
+          strengthTier = 'marginal';
+        } else {
+          detailedCategory = 'Two Pair (Third Pair + Board Pair)';
+          subType = 'low_pair_board_pair';
+          strengthTier = 'marginal';
+        }
       }
     } else {
       // Hero paired BOTH hole cards with the board

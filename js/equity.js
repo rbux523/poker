@@ -225,13 +225,9 @@ function classifyCandidateComboFast(c1, c2, streetBoard) {
     if (!isPP && c1Hits && c2Hits) return 'genuine_two_pair';
     const boardPairCount = [...boardRankCounts.values()].filter((v) => v >= 2).length;
     if (boardPairCount >= 2 && !c1Hits && !c2Hits && !isPP) return 'air';
-    // Distinguish top-pair/overpair + board pair vs low-pair + board pair
-    const unpairedTop = [...boardRankCounts.entries()]
-      .filter(([, cnt]) => cnt === 1)
-      .map(([r]) => r)
-      .sort((a, b) => b - a)[0] || 0;
+    // Distinguish overpair / true top-pair + board pair vs second/low-pair + board pair (compare against ALL board ranks!)
     const heroPairedRank = isPP ? hiR : (c1Hits ? c1.rank : c2.rank);
-    return heroPairedRank >= unpairedTop ? 'shared_two_pair' : 'low_shared_two_pair';
+    return heroPairedRank >= topBoardRank ? 'shared_two_pair' : 'low_shared_two_pair';
   }
   if (cat === 1) {
     const c1Hits = boardRankCounts.has(c1.rank);

@@ -2286,3 +2286,56 @@ test('Double-paired board Ace-high kicker classification, action-conditioned ran
   assert.equal(sum.bigPotAccurate, 0);
   assert.notEqual(sum.decisionGrade, 'A+');
 });
+
+test('Pairing the top board card keeps Second Pair as Second Pair + Board Pair (never promotes Fives to Top Pair + Board Pair)', () => {
+  // Flop: Qs 5d 2c with Ah 5s -> Second Pair
+  const flopMade = classifyMadeHand(parseCards('Ah 5s'), parseCards('Qs 5d 2c'));
+  assert.equal(flopMade.subType, 'second_pair');
+  assert.equal(flopMade.detailedCategory, 'Second Pair');
+
+  // Turn pairs the top card (Qd): Qs 5d 2c Qd -> MUST be Second Pair + Board Pair (NOT Top Pair + Board Pair!)
+  const turnMade = classifyMadeHand(parseCards('Ah 5s'), parseCards('Qs 5d 2c Qd'));
+  assert.equal(turnMade.subType, 'second_pair_board_pair');
+  assert.equal(turnMade.detailedCategory, 'Two Pair (Second Pair + Board Pair)');
+  assert.equal(turnMade.isSharedBoardTwoPair, true);
+  assert.equal(turnMade.strengthTier, 'medium');
+
+  // Pocket 88 on Qs 5d 2c Qd must NOT be classified as Overpair + Board Pair (8 < Q!)
+  const pocket88 = classifyMadeHand(parseCards('8s 8h'), parseCards('Qs 5d 2c Qd'));
+  assert.equal(pocket88.subType, 'second_pair_board_pair');
+  assert.ok(!/Overpair/i.test(pocket88.detailedCategory));
+
+  // True Top Pair + Board Pair (Ks 9d on Kd 7s 7c 3h) still classifies accurately!
+  const trueTopBoard = classifyMadeHand(parseCards('Ks 9d'), parseCards('Kd 7s 7c 3h'));
+  assert.equal(trueTopBoard.subType, 'top_pair_board_pair');
+  assert.equal(trueTopBoard.detailedCategory, 'Two Pair (Top Pair + Board Pair)');
+
+  // Coaching on Qs 5d 2c Qd multiway checked to Hero with Ah 5s should prefer Check for pot control, NOT auto value-bet
+  const opps = TABLE_PRESETS.casual_home.opponents();
+  const turnRev = evaluateDecision({
+    decisionIndex: 0,
+    street: 'turn',
+    heroSeat: 0,
+    heroPosition: 'BTN',
+    heroCards: parseCards('Ah 5s'),
+    board: parseCards('Qs 5d 2c Qd'),
+    pot: 90,
+    toCall: 0,
+    effectiveToCall: 0,
+    currentBet: 0,
+    heroStack: 950,
+    bigBlind: 10,
+    effectiveStack: 950,
+    activeOpponentCount: 2,
+    playersInHandCount: 3,
+    opponentsInHand: opps.slice(0, 2).map((o, i) => ({ ...o, seat: i + 1, preflopAction: 'limp', preflopBetLevel: 1 })),
+    streetActions: [],
+    allActionsSoFar: [],
+    lastAggressor: null,
+    legalActions: { canCheck: true, canBet: true },
+    chosenAction: { type: 'check', amount: 0, toAmount: 0 }
+  });
+  assert.equal(turnRev.madeHand, 'Two Pair (Second Pair + Board Pair)');
+  assert.equal(turnRev.recommendedAction, 'check');
+  assert.equal(turnRev.assessment, 'good');
+});
