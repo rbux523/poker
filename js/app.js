@@ -37,6 +37,8 @@ import {
 import {
   escapeHtml,
   renderCardHtml,
+  renderChipStackHtml,
+  renderChipLegend,
   renderTableSeats,
   renderBoardCards,
   renderSidePots,
@@ -173,7 +175,9 @@ class PokerTrainerApp {
       seatsLayer: document.getElementById('seats-layer'),
       streetLabel: document.getElementById('street-label'),
       handNumberLabel: document.getElementById('hand-number-label'),
+      potChips: document.getElementById('pot-chips'),
       potValue: document.getElementById('pot-value'),
+      chipLegend: document.getElementById('chip-legend'),
       sidePotsDisplay: document.getElementById('side-pots-display'),
       boardCards: document.getElementById('board-cards'),
       statusBanner: document.getElementById('table-status-banner'),
@@ -373,6 +377,8 @@ class PokerTrainerApp {
     this.el.streetLabel.textContent = st.street.toUpperCase();
     this.el.handNumberLabel.textContent = `Hand #${st.handNumber}`;
     this.el.potValue.textContent = String(st.pot);
+    this.el.potChips.innerHTML = renderChipStackHtml(st.pot, st.smallBlind, { compact: false, maxPerCol: 6 });
+    renderChipLegend(this.el.chipLegend, st.smallBlind);
     renderSidePots(this.el.sidePotsDisplay, st);
 
     const displayBoard = this.postFoldRunoutBoard || st.board;

@@ -26,6 +26,77 @@ export function escapeHtml(str) {
     .replace(/"/g, '&quot;');
 }
 
+/**
+ * Breaks a chip amount into doubling denominations relative to smallBlind:
+ * Red = 1x SB, Blue = 2x SB (BB), Green = 4x SB, Yellow = 8x SB, Black = 16x SB.
+ */
+export function breakdownChips(amount, smallBlind = 1) {
+  const unit = Math.max(1, Math.round(Number(smallBlind) || 1));
+  const denoms = [
+    { color: 'black', value: unit * 16, label: 'Black' },
+    { color: 'yellow', value: unit * 8, label: 'Yellow' },
+    { color: 'green', value: unit * 4, label: 'Green' },
+    { color: 'blue', value: unit * 2, label: 'Blue' },
+    { color: 'red', value: unit * 1, label: 'Red' }
+  ];
+  let rem = Math.max(0, Math.round(Number(amount) || 0));
+  const stacks = [];
+  for (const d of denoms) {
+    const count = Math.floor(rem / d.value);
+    if (count > 0) {
+      stacks.push({ ...d, count });
+      rem -= count * d.value;
+    }
+  }
+  if (rem > 0) {
+    const existingRed = stacks.find((s) => s.color === 'red');
+    if (existingRed) existingRed.count += 1;
+    else stacks.push({ color: 'red', value: unit, label: 'Red', count: 1 });
+  }
+  return stacks;
+}
+
+/**
+ * Renders tactile stacked chip columns for a given chip amount.
+ */
+export function renderChipStackHtml(amount, smallBlind = 1, { compact = false, maxPerCol = 6 } = {}) {
+  if (!amount || amount <= 0) return '';
+  const stacks = breakdownChips(amount, smallBlind);
+  const cols = [];
+  for (const s of stacks) {
+    // Split tall stacks (> maxPerCol) into side-by-side columns, capping total visual columns cleanly
+    let remaining = Math.min(s.count, maxPerCol * 2);
+    while (remaining > 0) {
+      const h = Math.min(remaining, maxPerCol);
+      remaining -= h;
+      const discs = [];
+      for (let i = 0; i < h; i++) {
+        discs.push(`<span class="chip-disc chip-${s.color}"></span>`);
+      }
+      cols.push(`<span class="chip-col" title="${s.count}× ${s.label} (${s.value})">${discs.join('')}</span>`);
+    }
+  }
+  return `<div class="chip-stack${compact ? ' compact' : ''}">${cols.join('')}</div>`;
+}
+
+export function renderChipLegend(container, smallBlind = 1) {
+  if (!container) return;
+  const u = Math.max(1, Math.round(Number(smallBlind) || 1));
+  const items = [
+    { color: 'red', val: u },
+    { color: 'blue', val: u * 2 },
+    { color: 'green', val: u * 4 },
+    { color: 'yellow', val: u * 8 },
+    { color: 'black', val: u * 16 }
+  ];
+  container.innerHTML = items
+    .map(
+      (i) =>
+        `<span class="chip-legend-item"><span class="chip-dot chip-${i.color}"></span>${i.val}</span>`
+    )
+    .join('');
+}
+
 export function renderCardHtml(card, { size = '', hidden = false, animate = false } = {}) {
   const classes = ['playing-card', size, animate ? 'deal-anim' : ''];
   if (hidden || !card) {
@@ -97,6 +168,13 @@ export function renderTableSeats(container, state, { revealShowdownCards = false
       const avatarHtml = p.avatar
         ? `<img class="seat-avatar" src="${escapeHtml(p.avatar)}" alt="${escapeHtml(p.name)}" decoding="async">`
         : '';
+      const betChipsHtml =
+        p.currentBet > 0
+          ? `<div class="seat-bet-chips" aria-label="${escapeHtml(p.name)} bet ${p.currentBet}">
+               ${renderChipStackHtml(p.currentBet, state.smallBlind, { compact: true, maxPerCol: 5 })}
+               <span class="seat-bet-amt">${p.currentBet}</span>
+             </div>`
+          : '';
 
       return `
         <div class="${seatClasses}" data-seat="${p.seat}">
@@ -118,6 +196,7 @@ export function renderTableSeats(container, state, { revealShowdownCards = false
             </div>
             ${actionBadge}
           </div>
+          ${betChipsHtml}
         </div>
       `;
     })

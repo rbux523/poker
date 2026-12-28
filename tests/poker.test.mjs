@@ -39,6 +39,7 @@ import {
   resetSessionStats
 } from '../js/storage.js';
 import { FOCUSED_DRILLS, buildCuratedScenario, gradeDrillAction, generatePreflopDrillScenario, generatePostflopDrillScenario } from '../js/trainers.js';
+import { breakdownChips } from '../js/ui.js';
 
 function make6Players(stacks = [200, 200, 200, 200, 200, 200]) {
   const opps = TABLE_PRESETS.casual_home.opponents();
@@ -497,4 +498,27 @@ test('Random avatar assignment selects 5 unique characters with relative SVG pat
   for (const o of assigned) {
     assert.ok(o.avatar.startsWith('./SVG/'));
   }
+});
+
+test('Chip stack breakdown follows exact doubling denominations (Red 1 -> Blue 2 -> Green 4 -> Yellow 8 -> Black 16)', () => {
+  // SB = 1 -> 1 Red
+  assert.deepEqual(
+    breakdownChips(1, 1).map((s) => [s.color, s.count]),
+    [['red', 1]]
+  );
+  // BB = 2 -> 1 Blue
+  assert.deepEqual(
+    breakdownChips(2, 1).map((s) => [s.color, s.count]),
+    [['blue', 1]]
+  );
+  // 21 -> 1 Black (16) + 1 Green (4) + 1 Red (1)
+  assert.deepEqual(
+    breakdownChips(21, 1).map((s) => [s.color, s.count]),
+    [['black', 1], ['green', 1], ['red', 1]]
+  );
+  // Scales cleanly when SB = 5 (Red=5, Blue=10, Green=20, Yellow=40, Black=80)
+  assert.deepEqual(
+    breakdownChips(135, 5).map((s) => [s.color, s.count]),
+    [['black', 1], ['yellow', 1], ['blue', 1], ['red', 1]]
+  );
 });

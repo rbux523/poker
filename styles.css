@@ -588,6 +588,13 @@ html, body {
   font-weight: 600;
 }
 
+.pot-cluster {
+  display: inline-flex;
+  align-items: flex-end;
+  justify-content: center;
+  gap: 10px;
+}
+
 .pot-display {
   display: inline-flex;
   align-items: baseline;
@@ -596,6 +603,124 @@ html, body {
   border: 1px solid rgba(217, 164, 65, 0.4);
   padding: 5px 15px;
   border-radius: 999px;
+}
+
+/* ---------- Casino Chip Stacks (Red 1x -> Blue 2x -> Green 4x -> Yellow 8x -> Black 16x) ---------- */
+.chip-stack {
+  display: inline-flex;
+  align-items: flex-end;
+  gap: 3px;
+  min-height: 22px;
+  animation: chipPop 0.2s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+@keyframes chipPop {
+  from { opacity: 0; transform: translateY(-5px) scale(0.9); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
+}
+
+.chip-col {
+  display: inline-flex;
+  flex-direction: column-reverse;
+  align-items: center;
+}
+
+.chip-disc {
+  width: 22px;
+  height: 9px;
+  border-radius: 50%;
+  margin-top: -5px;
+  position: relative;
+  border: 1.5px dashed rgba(255, 255, 255, 0.72);
+  box-shadow: 0 2px 0 rgba(0, 0, 0, 0.55), inset 0 1px 1px rgba(255, 255, 255, 0.35);
+}
+.chip-col .chip-disc:last-child { margin-top: 0; }
+
+.chip-stack.compact .chip-disc {
+  width: 18px;
+  height: 7.5px;
+  margin-top: -4px;
+  border-width: 1.2px;
+}
+
+.chip-red { background: linear-gradient(180deg, #e54346 0%, #b51f24 100%); }
+.chip-blue { background: linear-gradient(180deg, #348be6 0%, #1c5da6 100%); }
+.chip-green { background: linear-gradient(180deg, #27ae60 0%, #17783f 100%); }
+.chip-yellow {
+  background: linear-gradient(180deg, #f5c838 0%, #c9960c 100%);
+  border-color: rgba(35, 25, 4, 0.65);
+}
+.chip-black {
+  background: linear-gradient(180deg, #303a45 0%, #11161c 100%);
+  border-color: rgba(242, 201, 109, 0.8);
+}
+
+/* Per-seat live bet chip stacks placed inward toward the felt center */
+.seat-bet-chips {
+  position: absolute;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  background: rgba(9, 17, 13, 0.72);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  border-radius: 999px;
+  padding: 4px 8px 4px 7px;
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.4);
+  z-index: 9;
+  pointer-events: none;
+  white-space: nowrap;
+}
+
+.seat-bet-chips .chip-stack {
+  min-height: 0;
+}
+
+.seat-bet-amt {
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  font-weight: 800;
+  color: #f7f3e3;
+  font-variant-numeric: tabular-nums;
+}
+
+.seat[data-seat="0"] .seat-bet-chips { left: calc(100% + 10px); top: 52%; transform: translateY(-50%); }
+.seat[data-seat="1"] .seat-bet-chips { left: calc(100% + 8px); top: 55%; transform: translateY(-50%); }
+.seat[data-seat="2"] .seat-bet-chips { left: calc(100% + 8px); top: 55%; transform: translateY(-50%); }
+.seat[data-seat="3"] .seat-bet-chips { left: calc(100% + 10px); top: 56%; transform: translateY(-50%); }
+.seat[data-seat="4"] .seat-bet-chips { right: calc(100% + 8px); top: 55%; transform: translateY(-50%); }
+.seat[data-seat="5"] .seat-bet-chips { right: calc(100% + 8px); top: 55%; transform: translateY(-50%); }
+
+/* Subtle chip denomination legend tucked along bottom-left of felt */
+.chip-legend {
+  position: absolute;
+  left: 26px;
+  bottom: 14px;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  background: rgba(8, 16, 12, 0.56);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  border-radius: 999px;
+  padding: 3px 10px;
+  font-size: 10.5px;
+  font-family: var(--font-mono);
+  color: rgba(235, 245, 240, 0.82);
+  pointer-events: none;
+  z-index: 4;
+}
+
+.chip-legend-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.chip-dot {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  border: 1px solid rgba(255, 255, 255, 0.65);
+  display: inline-block;
 }
 
 .pot-label {
@@ -1515,7 +1640,19 @@ html, body {
   .board-cards .playing-card .card-rank.is-ten { font-size: 11px; letter-spacing: -0.1em; }
   .board-cards .playing-card .card-suit-sm { font-size: 10px; }
   .board-cards .playing-card .card-suit-lg { font-size: 18px; }
+  .pot-cluster { gap: 6px; }
   .pot-value { font-size: 15px; }
+  .chip-disc { width: 17px; height: 7px; margin-top: -4px; }
+  .chip-stack.compact .chip-disc { width: 13px; height: 5.5px; margin-top: -3px; border-width: 1px; }
+  .seat-bet-chips { padding: 2px 5px; gap: 3px; }
+  .seat-bet-amt { font-size: 9.5px; }
+  .seat[data-seat="0"] .seat-bet-chips { left: calc(100% + 5px); top: 55%; }
+  .seat[data-seat="1"] .seat-bet-chips { left: calc(100% + 4px); top: 56%; }
+  .seat[data-seat="2"] .seat-bet-chips { left: calc(100% + 4px); top: 56%; }
+  .seat[data-seat="3"] .seat-bet-chips { left: calc(100% + 5px); top: 58%; }
+  .seat[data-seat="4"] .seat-bet-chips { right: calc(100% + 4px); top: 56%; }
+  .seat[data-seat="5"] .seat-bet-chips { right: calc(100% + 4px); top: 56%; }
+  .chip-legend { left: 10px; top: 8px; bottom: auto; transform: none; padding: 2px 7px; gap: 5px; font-size: 9px; }
   .status-banner { font-size: 11px; line-height: 1.25; }
 
   .action-dock {
