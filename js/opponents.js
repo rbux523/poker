@@ -266,9 +266,10 @@ function choosePreflopAction(view, me, holeCards, legal, prof, rng) {
   const limps = preActions.filter((a) => a.type === 'limp');
   const callersAfterRaise = raises.length > 0 ? preActions.filter((a) => a.type === 'call').length : 0;
 
-  // Slight organic randomness so bots vary borderline hands naturally
+  // Slight organic randomness + beginner "it's suited / it's a pair!" bias
   const noise = (randomFloat(rng) - 0.5) * 0.08;
-  const suitedPairBonus = (suited ? 0.04 : 0) + (pair ? 0.04 : 0);
+  const casualBias = clamp(prof.limpFreq * 1.4, 0, 0.7);
+  const suitedPairBonus = (suited ? 0.05 + casualBias * 0.14 : 0) + (pair ? 0.08 + casualBias * 0.25 : 0);
 
   // Case 1: Unopened or only limpers before us (no raises yet)
   if (raises.length === 0) {
@@ -296,9 +297,9 @@ function choosePreflopAction(view, me, holeCards, legal, prof, rng) {
 
     // Limping / overlimping: calibrated directly to prof.vpip and prof.limpFreq
     // When limpers are already in (or SB completing for 0.5 BB), loose players widen further
-    const multiLimpPull = limps.length > 0 ? Math.min(0.14, limps.length * 0.05) * (0.4 + prof.limpFreq) : 0;
-    const sbDiscount = me.position === 'SB' ? 0.08 * (0.4 + prof.limpFreq) : 0;
-    const vpipCutoff = clamp(prof.vpip + posAdj + multiLimpPull + sbDiscount + suitedPairBonus + noise, 0.08, 0.92);
+    const multiLimpPull = limps.length > 0 ? Math.min(0.18, limps.length * 0.07) * (0.45 + prof.limpFreq) : 0;
+    const sbDiscount = me.position === 'SB' ? 0.10 * (0.45 + prof.limpFreq) : 0;
+    const vpipCutoff = clamp(prof.vpip + posAdj + multiLimpPull + sbDiscount + suitedPairBonus + noise, 0.08, 0.95);
 
     if (legal.canCall && topPct <= vpipCutoff) {
       // Tight-aggressive players (very low limpFreq) prefer raising or folding over open-limping
@@ -310,8 +311,8 @@ function choosePreflopAction(view, me, holeCards, legal, prof, rng) {
       }
       // Loose-passive players limp cleanly whenever hand is in their VPIP range
       const limpContinueChance = limps.length > 0 || me.position === 'SB'
-        ? clamp(0.65 + prof.limpFreq * 0.7, 0.65, 0.98)
-        : clamp(0.45 + prof.limpFreq * 1.15, 0.45, 0.96);
+        ? clamp(0.75 + prof.limpFreq * 0.6, 0.75, 0.99)
+        : clamp(0.58 + prof.limpFreq * 1.1, 0.58, 0.98);
       if (roll < limpContinueChance) {
         return { type: 'call' };
       }
@@ -444,19 +445,29 @@ function choosePostflopAction(view, me, holeCards, legal, prof, rng) {
     return { type: 'call' };
   }
 
-  // Weak/medium pair calling tendency (crucial for realistic calling stations!)
+  // Weak/medium pair calling tendency (crucial for realistic home-game calling stations!)
   if (made.category === 1 && !made.boardPlays) {
-    const pairScore = strength - betPressure + prof.weakPairCall * 34;
-    if (pairScore >= 46 || (made.subType === 'top_pair_weak' && prof.weakPairCall >= 0.45 && betFractionOfPot <= 1.1)) {
+    const pairScore = strength - betPressure + prof.weakPairCall * 40;
+    if (
+      pairScore >= 44 ||
+      (made.subType === 'top_pair_weak' && prof.weakPairCall >= 0.42 && betFractionOfPot <= 1.25) ||
+      (view.street === 'flop' && prof.weakPairCall >= 0.55 && betFractionOfPot <= 0.85 && roll < prof.weakPairCall)
+    ) {
       return { type: 'call' };
     }
   }
 
-  // Draw chasing tendency
+  // Draw chasing tendency (beginners chase flush draws, OESDs, and even gutshots aggressively!)
   if (board.length < 5 && drawInfo.totalOuts >= 4) {
-    const drawProb = board.length === 3 ? drawInfo.byRiverProb * 0.78 : drawInfo.nextCardProb;
-    const effectiveNeeded = potOdds.requiredEquity * (1.28 - prof.drawChase * 0.62);
-    if (drawProb >= effectiveNeeded || (drawInfo.totalOuts >= 8 && roll < prof.drawChase)) {
+    const drawProb = board.length === 3 ? drawInfo.byRiverProb * 0.82 : drawInfo.nextCardProb;
+    const effectiveNeeded = potOdds.requiredEquity * (1.28 - prof.drawChase * 0.65);
+    const strongDraw = drawInfo.hasFlushDraw || drawInfo.hasOESD || drawInfo.hasDoubleGutshot;
+    const gutshotChase =
+      drawInfo.hasGutshot &&
+      betFractionOfPot <= (view.street === 'flop' ? 0.9 : 0.65) &&
+      roll < prof.drawChase * (view.street === 'flop' ? 0.78 : 0.48);
+
+    if (drawProb >= effectiveNeeded || (strongDraw && roll < Math.min(0.96, prof.drawChase + 0.18)) || gutshotChase) {
       return { type: 'call' };
     }
   }
