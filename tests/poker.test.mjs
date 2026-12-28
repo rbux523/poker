@@ -32,7 +32,7 @@ import {
 import { calculatePotOdds, estimateRangeEquity } from '../js/equity.js';
 import { TABLE_PRESETS, chooseOpponentAction, assignRandomAvatars, assignRandomTableAvatars } from '../js/opponents.js';
 import { evaluateDecision } from '../js/coaching.js';
-import { createInitialStatsState, recordCompletedHand, summarizeStats } from '../js/stats.js';
+import { createInitialStatsState, recordCompletedHand, summarizeStats, attachHandLogEquities } from '../js/stats.js';
 import {
   loadPersistedState,
   savePersistedState,
@@ -678,6 +678,19 @@ test('Session finish stats track biggest pot won/lost, best hand, streaks, showd
   const aiReport = buildAiSessionSummary({ sessionStats: stats.session, tableState: loseHand, bigBlind: 10, startingStack: 1000 });
   assert.ok(aiReport.includes('Royal Flush'));
   assert.ok(aiReport.includes('$3.60'));
+  // Verify full hand-by-hand log + decisions + coach advice are included in session AI export
+  assert.equal(stats.session.handLogs.length, 2);
+  assert.equal(stats.lifetime.handLogs.length, 0, 'Detailed handLogs stay in session scope to keep lifetime storage compact');
+  assert.ok(aiReport.includes('Complete Hand-by-Hand Log & App Coach Advice (2 Hands)'));
+  assert.ok(aiReport.includes('### Hand #1'));
+  assert.ok(aiReport.includes('### Hand #2'));
+  assert.ok(aiReport.includes('Coach advice:'));
+  assert.ok(aiReport.includes('agree or disagree with the app coach'));
+
+  // Backfilling async equity updates the session handLog cleanly
+  attachHandLogEquities(stats, 1, { 0: { equityPct: 68.4, iterations: 380 } });
+  const aiReportWithEq = buildAiSessionSummary({ sessionStats: stats.session, tableState: loseHand, bigBlind: 10, startingStack: 1000 });
+  assert.ok(aiReportWithEq.includes('68.4%'));
 });
 
 /* ============================================================================

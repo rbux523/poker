@@ -50,7 +50,9 @@ export function createEmptyBucket() {
       river: { total: 0, accurate: 0 }
     },
     // Recent hand snapshots for improvement-over-time trend chart (last 80 hands)
-    history: []
+    history: [],
+    // Full chronological hand-by-hand logs with decisions & coach advice (session scope only)
+    handLogs: []
   };
 }
 
@@ -68,7 +70,9 @@ export function createInitialStatsState() {
 export function recordCompletedHand(statsState, {
   handState,
   reviews = [],
-  snapshots = []
+  snapshots = [],
+  actionLog = [],
+  equityMap = {}
 }) {
   const heroSeat = handState.players.find((p) => p.isHuman)?.seat ?? 0;
   const hero = handState.players[heroSeat];
@@ -105,12 +109,119 @@ export function recordCompletedHand(statsState, {
     handNumber: handState.handNumber
   };
 
+  const handLog = buildSessionHandLog({
+    handState,
+    hero,
+    payout,
+    netChips,
+    wonHand,
+    holeLabel,
+    reviews,
+    actionLog,
+    equityMap
+  });
+
   const next = {
-    session: updateBucket(statsState.session, { reviews, snapshots, ...handMeta }),
+    session: updateBucket(statsState.session, { reviews, snapshots, handLog, ...handMeta }),
     lifetime: updateBucket(statsState.lifetime, { reviews, snapshots, ...handMeta }),
     mistakeBank: updateMistakeBank(statsState.mistakeBank || [], snapshots, reviews)
   };
   return next;
+}
+
+function buildSessionHandLog({ handState, hero, payout, netChips, wonHand, holeLabel, reviews, actionLog, equityMap }) {
+  const boardStr = handState.board?.length ? formatCards(handState.board) : '';
+  const potResults = (handState.showdown?.potResults || []).map((r) => ({
+    name: r.name,
+    amount: r.amount,
+    winners: (r.winnerSeats || []).map((s) => handState.players[s]?.name || `Seat ${s}`),
+    winningLabel: r.winningLabel || ''
+  }));
+  const uncalledReturns = (handState.actions || [])
+    .filter((a) => a.type === 'uncalled_return' && a.returnedAmount > 0)
+    .map((u) => ({ name: u.name, amount: u.returnedAmount }));
+  const revealedHands = (handState.players || [])
+    .filter((p) => p.holeCards?.length === 2 && (p.isHuman || (!p.folded && handState.showdown && !handState.showdown.uncontested)))
+    .map((p) => ({ name: p.name, position: p.position || '', cards: formatCards(p.holeCards) }));
+
+  return {
+    handNumber: handState.handNumber,
+    heroPosition: hero.position || '',
+    heroCards: holeLabel,
+    heroStackBefore: Math.max(0, (hero.stack ?? 0) + (hero.totalBet ?? 0) - payout),
+    heroStackAfter: hero.stack ?? 0,
+    board: boardStr,
+    boardCards: {
+      flop: handState.board?.length >= 3 ? formatCards(handState.board.slice(0, 3)) : '',
+      turn: handState.board?.length >= 4 ? formatCards(handState.board.slice(0, 4)) : '',
+      river: handState.board?.length >= 5 ? formatCards(handState.board.slice(0, 5)) : ''
+    },
+    pot: handState.pot || 0,
+    netChips,
+    wonHand,
+    heroFolded: Boolean(hero.folded),
+    potResults,
+    uncalledReturns,
+    revealedHands,
+    actionLog: (actionLog || []).map((e) => ({ street: e.street, text: e.text })),
+    decisions: (reviews || []).map((rev) => {
+      const eq = equityMap?.[rev.decisionIndex] || rev.stats?.rangeEquity || null;
+      return {
+        decisionIndex: rev.decisionIndex,
+        street: rev.street,
+        situationLabel: rev.situationLabel || '',
+        heroPosition: rev.heroPosition || hero.position || '',
+        board: rev.board?.length ? formatCards(rev.board) : 'Preflop',
+        pot: rev.pot,
+        toCall: rev.stats?.potOdds?.toCall ?? rev.toCall ?? 0,
+        chosenLabel: rev.chosenLabel || '',
+        assessmentLabel: rev.assessmentMeta?.label || rev.assessment || '',
+        recommendedLabel: rev.recommendedLabel || '',
+        acceptableLabels: rev.acceptableLabels || [],
+        marginalLabels: rev.marginalLabels || [],
+        madeHand: rev.madeHand || '',
+        draws: rev.draws || [],
+        sizingFeedback: rev.sizingFeedback
+          ? {
+              label: rev.sizingFeedback.label,
+              effectiveAmount: rev.sizingFeedback.effectiveAmount,
+              nominalAmount: rev.sizingFeedback.nominalAmount,
+              effectivePctOfPot: rev.sizingFeedback.effectivePctOfPot
+            }
+          : null,
+        originalBetPct: rev.stats?.originalBetPct || 0,
+        potBeforeOriginalBet: rev.stats?.potBeforeOriginalBet || 0,
+        potOddsRatio: rev.stats?.potOdds?.ratioLabel || null,
+        requiredEquityPct: rev.stats?.potOdds?.requiredEquityPct ?? null,
+        outs: rev.stats?.outs || 0,
+        cleanOuts: rev.stats?.cleanOuts || 0,
+        nextCardProbPct: rev.stats?.nextCardProbPct || 0,
+        rangeEquityPct: eq?.equityPct ?? null,
+        rangeEquityIters: eq?.iterations ?? null,
+        principle: rev.principle || '',
+        explanation: rev.explanation || ''
+      };
+    })
+  };
+}
+
+/**
+ * Backfills async Web Worker Monte Carlo range equities onto the matching
+ * session handLog entry so full-session AI exports include exact equity numbers.
+ */
+export function attachHandLogEquities(statsState, handNumber, equityMap = {}) {
+  const logs = statsState?.session?.handLogs;
+  if (!Array.isArray(logs) || !logs.length) return statsState;
+  const target = [...logs].reverse().find((h) => h.handNumber === handNumber);
+  if (!target || !Array.isArray(target.decisions)) return statsState;
+  for (const dec of target.decisions) {
+    const eq = equityMap[dec.decisionIndex];
+    if (eq && typeof eq.equityPct === 'number') {
+      dec.rangeEquityPct = eq.equityPct;
+      dec.rangeEquityIters = eq.iterations ?? dec.rangeEquityIters;
+    }
+  }
+  return statsState;
 }
 
 /**
@@ -128,6 +239,7 @@ export function recordDrillDecision(statsState, snapshot, review) {
 function updateBucket(bucket, {
   reviews,
   snapshots,
+  handLog = null,
   payout = 0,
   netChips,
   wonHand,
@@ -273,6 +385,14 @@ function updateBucket(bucket, {
   });
   if (b.history.length > 80) {
     b.history = b.history.slice(-80);
+  }
+
+  if (handLog) {
+    if (!Array.isArray(b.handLogs)) b.handLogs = [];
+    b.handLogs.push(handLog);
+    if (b.handLogs.length > 100) {
+      b.handLogs = b.handLogs.slice(-100);
+    }
   }
 
   return b;

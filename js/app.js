@@ -19,7 +19,7 @@ import { evaluateBestHand } from './evaluator.js';
 import { chooseOpponentAction, TABLE_PRESETS, cloneOpponents, assignRandomTableAvatars } from './opponents.js';
 import { estimateRangeEquity, estimateActualCardsEquity, buildDeterministicEquitySeed } from './equity.js';
 import { evaluateHandDecisions } from './coaching.js';
-import { recordCompletedHand, recordDrillDecision } from './stats.js';
+import { recordCompletedHand, recordDrillDecision, attachHandLogEquities } from './stats.js';
 import {
   loadPersistedState,
   savePersistedState,
@@ -233,11 +233,14 @@ class PokerTrainerApp {
   }
 
   async copySessionSummaryForAi() {
+    const presetName = TABLE_PRESETS[this.persisted.settings.presetId]?.name || 'Custom Table';
     const text = buildAiSessionSummary({
       sessionStats: this.persisted.stats.session,
       tableState: this.tableState,
+      smallBlind: this.persisted.settings.smallBlind,
       bigBlind: this.persisted.settings.bigBlind,
-      startingStack: this.persisted.settings.startingStack
+      startingStack: this.persisted.settings.startingStack,
+      presetName
     });
     const btn = this.el.finishCopyAiBtn;
     const orig = btn.textContent;
@@ -886,11 +889,12 @@ class PokerTrainerApp {
     const reviews = evaluateHandDecisions(st.decisionSnapshots);
     this.lastReviews = reviews;
 
-    // Persist stats & mistakes
+    // Persist stats, full hand log, & mistakes
     this.persisted.stats = recordCompletedHand(this.persisted.stats, {
       handState: st,
       reviews,
-      snapshots: st.decisionSnapshots
+      snapshots: st.decisionSnapshots,
+      actionLog: formatActionLog(st)
     });
     savePersistedState(this.persisted);
     this.updateTopbarState();
@@ -1066,6 +1070,8 @@ class PokerTrainerApp {
         }
       }
       this.updateAiSummaryBoxes();
+      attachHandLogEquities(this.persisted.stats, handNum, this.lastEquityMap);
+      savePersistedState(this.persisted);
 
       // Optional informational-only revealed-cards equity footnote if hand went to showdown
       const st = this.tableState;

@@ -1058,31 +1058,166 @@ export function renderFinishGameSummary(container, { sessionStats, tableState, b
   `;
 }
 
-export function buildAiSessionSummary({ sessionStats, tableState, bigBlind = 10, startingStack = 1000 }) {
+export function buildAiSessionSummary({
+  sessionStats,
+  tableState,
+  smallBlind = 5,
+  bigBlind = 10,
+  startingStack = 1000,
+  presetName = 'Casual Home Game'
+}) {
   const s = summarizeStats(sessionStats);
   const bbPer100 =
     s.handsPlayed > 0 && bigBlind > 0
       ? Number((((s.netChips / bigBlind) / s.handsPlayed) * 100).toFixed(1))
       : 0;
   const hero = tableState?.players?.find((p) => p.isHuman);
+  const handLogs = Array.isArray(sessionStats?.handLogs) ? sessionStats.handLogs : [];
+  const seatCount = tableState?.players?.length || 6;
+
   const lines = [
-    `I just finished a ${s.handsPlayed}-hand session of 6-handed $0.05/$0.10 No-Limit Texas Hold'em against loose-passive home-game opponents ($${(startingStack / 100).toFixed(2)} starting stacks). Please review my overall session stats and tell me what to focus on next!`,
+    `I just finished a ${s.handsPlayed}-hand session of ${seatCount}-handed ${formatMoney(smallBlind)}/${formatMoney(bigBlind)} No-Limit Texas Hold'em against simulated loose-passive home-game opponents (${presetName} preset, ${formatMoney(startingStack)} starting stacks).`,
+    'Below are my overall session stats, opponent tendencies, and the complete hand-by-hand log including every decision I made and the app coach’s advice. Please review my play, tell me whether you agree or disagree with the app coach’s advice on specific hands, and highlight my biggest leaks and next steps!',
     '',
     '## Session Overview',
     `- Hands Played: ${s.handsPlayed} | Hands Won: ${s.handsWon} (${s.winPct}%)`,
     `- Decision Accuracy: ${s.accuracyPct}% (${s.accurateDecisions}/${s.totalDecisions}, Process Grade: ${s.decisionGrade})`,
-    `- Net Result: ${formatMoney(s.netChips, { signed: true })} (${bbPer100 >= 0 ? '+' : ''}${bbPer100} BB/100) | Ending Stack: ${formatMoney(hero?.stack ?? startingStack)}${hero?.rebuys ? ` (${hero.rebuys} rebuys)` : ''}`,
+    `- Net Result: ${formatMoney(s.netChips, { signed: true })} (${bbPer100 >= 0 ? '+' : ''}${bbPer100} BB/100) | Ending Stack: ${formatMoney(hero?.stack ?? startingStack)}${hero?.rebuys ? ` (${hero.rebuys} rebuy${hero.rebuys > 1 ? 's' : ''})` : ''}`,
     `- Playstyle: ${s.playstyleLabel} | VPIP: ${s.vpipPct}% | PFR: ${s.pfrPct}% | Flops Seen: ${s.flopsSeenPct}%`,
     `- Preflop Fold Rate: ${s.actualPreflopFoldPct}% vs ${s.recommendedPreflopFoldPct}% recommended for the exact hands/positions dealt`,
+    `- Contextual Discipline Note: ${s.foldContextNote}`,
     `- Showdowns Won: ${s.showdownsWon}/${s.showdownsReached} (${s.showdownWinPct}%) | Longest Win Streak: ${s.longestWinStreak} | Peak Stack: ${formatMoney(s.peakStack ?? startingStack)}`,
     s.biggestPotWon ? `- Biggest Pot Won: ${formatMoney(s.biggestPotWon.amount)} (Hand #${s.biggestPotWon.handNumber}, ${s.biggestPotWon.holeCards}, ${s.biggestPotWon.handLabel})` : '- Biggest Pot Won: None',
     s.biggestPotLost ? `- Biggest Pot Lost: ${formatMoney(-s.biggestPotLost.loss, { signed: true })} (Hand #${s.biggestPotLost.handNumber}, ${s.biggestPotLost.holeCards})` : '- Biggest Pot Lost: None',
     s.bestHandMade ? `- Best Hand Made: ${s.bestHandMade.label} (Hand #${s.bestHandMade.handNumber}, ${s.bestHandMade.holeCards})` : '- Best Hand Made: None',
     '',
-    '## Mistake Breakdown',
-    `- Incorrect calls: ${s.mistakes.incorrect_call} | Incorrect folds: ${s.mistakes.incorrect_fold} | Missed value bets: ${s.mistakes.missed_value} | Unnecessary bluffs: ${s.mistakes.unnecessary_bluff} | Draw mistakes: ${s.mistakes.draw_mistake} | Loose preflop: ${s.mistakes.loose_preflop}`,
-    '',
-    'What are my 2 biggest leaks from these stats and what concrete adjustments should I practice in my next session?'
+    '## Performance by Street & Mistake Breakdown',
+    ...['preflop', 'flop', 'turn', 'river'].map((st) => {
+      const d = s.byStreet[st] || { total: 0, accurate: 0 };
+      const acc = d.total ? `${Math.round((d.accurate / d.total) * 100)}%` : '—';
+      return `- ${st.toUpperCase()}: ${d.accurate}/${d.total} solid (${acc}) | Fold rate: ${s.streetFoldPct[st]}%`;
+    }),
+    `- Mistakes: Incorrect calls ${s.mistakes.incorrect_call} | Incorrect folds ${s.mistakes.incorrect_fold} | Missed value ${s.mistakes.missed_value} | Unnecessary bluffs ${s.mistakes.unnecessary_bluff} | Draw mistakes ${s.mistakes.draw_mistake} | Loose preflop ${s.mistakes.loose_preflop} | Open-limps ${s.mistakes.open_limp} | Overvalued pairs ${s.mistakes.overvalued_pair}`
   ];
+
+  const posEntries = Object.entries(s.byPosition || {});
+  if (posEntries.length) {
+    lines.push(
+      `- By Position: ${posEntries
+        .map(([pos, d]) => `${pos} ${d.accurate}/${d.total} (${d.total ? Math.round((d.accurate / d.total) * 100) : 0}%)`)
+        .join(' | ')}`
+    );
+  }
+
+  // Opponent Tendencies & Final Table Standings
+  if (tableState?.players?.length) {
+    lines.push('');
+    lines.push('## Opponents & Table Standings');
+    for (const p of tableState.players) {
+      const invested = (1 + (p.rebuys || 0)) * startingStack;
+      const net = p.stack - invested;
+      if (p.isHuman) {
+        lines.push(`- **You**: Ending stack ${formatMoney(p.stack)} (net ${formatMoney(net, { signed: true })}${p.rebuys ? `, ${p.rebuys} rebuy${p.rebuys > 1 ? 's' : ''}` : ''})`);
+      } else {
+        const pr = p.profile || {};
+        const statsStr = pr.vpip !== undefined
+          ? `VPIP ${Math.round(pr.vpip * 100)}%, PFR ${Math.round(pr.pfr * 100)}%, Limp ${Math.round(pr.limpFreq * 100)}%, Weak-pair call ${Math.round(pr.weakPairCall * 100)}%, Draw chase ${Math.round(pr.drawChase * 100)}%, Bluff ${Math.round(pr.bluffFreq * 100)}%`
+          : p.archetype;
+        lines.push(`- ${p.name} (${p.archetype} — ${statsStr}): Ending stack ${formatMoney(p.stack)} (net ${formatMoney(net, { signed: true })}${p.rebuys ? `, ${p.rebuys} rebuy${p.rebuys > 1 ? 's' : ''}` : ''})`);
+      }
+    }
+  }
+
+  // Complete Hand-by-Hand Log with All Decisions & App Coach Advice
+  if (handLogs.length > 0) {
+    lines.push('');
+    lines.push(`## Complete Hand-by-Hand Log & App Coach Advice (${handLogs.length} Hand${handLogs.length === 1 ? '' : 's'})`);
+    for (const h of handLogs) {
+      lines.push('');
+      lines.push(
+        `### Hand #${h.handNumber} — You (${h.heroPosition}): **${h.heroCards || '—'}** | Start stack: ${formatMoney(h.heroStackBefore)} | Board: ${h.board || 'None (ended preflop)'} | Net: ${formatMoney(h.netChips, { signed: true })}`
+      );
+
+      // Action grouped compactly by street
+      if (h.actionLog?.length) {
+        const byStreet = new Map();
+        for (const e of h.actionLog) {
+          if (!byStreet.has(e.street)) byStreet.set(e.street, []);
+          byStreet.get(e.street).push(e.text);
+        }
+        lines.push('- **Action:**');
+        for (const [st, items] of byStreet.entries()) {
+          const bCards = h.boardCards?.[st] ? ` [${h.boardCards[st]}]` : '';
+          lines.push(`  - ${st.toUpperCase()}${bCards}: ${items.join('; ')}`);
+        }
+      }
+
+      // Pot results, uncalled returns, and revealed showdown hands
+      if (h.potResults?.length) {
+        const resTxt = h.potResults
+          .map((r) => `${r.name} (${formatMoney(r.amount)}): ${r.winners.join(' & ')} (${r.winningLabel})`)
+          .join(' | ');
+        lines.push(`- **Result:** ${resTxt}`);
+      }
+      if (h.uncalledReturns?.length) {
+        lines.push(
+          `- **Uncalled Bet Returned:** ${h.uncalledReturns.map((u) => `${formatMoney(u.amount)} to ${u.name}`).join('; ')}`
+        );
+      }
+      if (h.revealedHands?.length > 1) {
+        lines.push(
+          `- **Revealed Hands:** ${h.revealedHands.map((r) => `${r.name} (${r.position}): ${r.cards}`).join(' | ')}`
+        );
+      }
+
+      // Every Hero decision + App Coach's full review
+      if (h.decisions?.length) {
+        lines.push('- **My Decisions & App Coach Advice:**');
+        h.decisions.forEach((d, idx) => {
+          const sitTxt = d.situationLabel ? ` — ${d.situationLabel}` : '';
+          lines.push(
+            `  ${idx + 1}. **${d.street.toUpperCase()} (${d.heroPosition})${sitTxt}** | Board: ${d.board} | Pot: ${formatMoney(d.pot)} | To Call: ${formatMoney(d.toCall)}`
+          );
+          lines.push(`     - My action: **${d.chosenLabel}**`);
+          const altPart = d.acceptableLabels?.length ? `; Good alternatives: ${d.acceptableLabels.join(', ')}` : '';
+          const margPart = d.marginalLabels?.length ? `; Marginal: ${d.marginalLabels.join(', ')}` : '';
+          lines.push(`     - App coach: **${d.assessmentLabel}** (Preferred: ${d.recommendedLabel}${altPart}${margPart})`);
+          if (d.sizingFeedback) {
+            lines.push(
+              `     - Bet sizing: **${d.sizingFeedback.label}** — effective wager ${formatMoney(d.sizingFeedback.effectiveAmount)} (${d.sizingFeedback.effectivePctOfPot}% pot${d.sizingFeedback.nominalAmount > d.sizingFeedback.effectiveAmount ? `, nominal ${formatMoney(d.sizingFeedback.nominalAmount)}` : ''})`
+            );
+          }
+          if (d.madeHand || d.draws?.length) {
+            lines.push(`     - Hand / Draws: ${d.madeHand || '—'}${d.draws?.length ? ` + ${d.draws.join(', ')}` : ''}`);
+          }
+          const mathParts = [];
+          if (d.originalBetPct > 0 && d.street !== 'preflop') {
+            mathParts.push(`Original bet ${d.originalBetPct}% of ${formatMoney(d.potBeforeOriginalBet)} prior pot`);
+          }
+          if (d.potOddsRatio && d.toCall > 0) {
+            mathParts.push(`Pot odds ${d.potOddsRatio} (need ${d.requiredEquityPct}%)`);
+          }
+          if (d.outs > 0) {
+            mathParts.push(`${d.outs} outs (${d.cleanOuts} clean, ${d.nextCardProbPct}% next card)`);
+          }
+          if (d.rangeEquityPct !== null && d.rangeEquityPct !== undefined) {
+            mathParts.push(`Est. range equity ~${d.rangeEquityPct}% (${d.rangeEquityIters || 320} Monte Carlo sims vs public ranges)`);
+          }
+          if (mathParts.length) {
+            lines.push(`     - Math: ${mathParts.join(' | ')}`);
+          }
+          if (d.principle) lines.push(`     - Principle: ${d.principle}`);
+          if (d.explanation) lines.push(`     - Coach advice: ${d.explanation}`);
+        });
+      } else {
+        lines.push('- **My Decisions:** None required.');
+      }
+    }
+  }
+
+  lines.push('');
+  lines.push(
+    'Please review the whole session: (1) where did I play well and what are my top 2–3 leaks, (2) on which hands do you agree or disagree with the app coach’s advice (and why), and (3) what concrete adjustments should I focus on in my next home game?'
+  );
   return lines.join('\n');
 }
