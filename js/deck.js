@@ -31,11 +31,12 @@ export function createCard(rank, suit) {
   if (!RANK_CHARS[r] || !SUIT_SYMBOLS[s]) {
     throw new Error(`Invalid card: ${rank}${suit}`);
   }
+  const displayRank = r === 10 ? '10' : RANK_CHARS[r];
   return Object.freeze({
     rank: r,
     suit: s,
     code: `${RANK_CHARS[r]}${s}`,
-    label: `${RANK_CHARS[r]}${SUIT_SYMBOLS[s]}`,
+    label: `${displayRank}${SUIT_SYMBOLS[s]}`,
     id: (r - 2) * 4 + SUITS.indexOf(s),
     color: s === 'h' || s === 'd' ? 'red' : 'black'
   });
@@ -166,7 +167,8 @@ export function getStartingHandCategory(holeCards) {
 
 export function formatCard(card) {
   if (!card) return '';
-  return `${RANK_CHARS[card.rank]}${SUIT_SYMBOLS[card.suit]}`;
+  const displayRank = card.rank === 10 ? '10' : RANK_CHARS[card.rank];
+  return `${displayRank}${SUIT_SYMBOLS[card.suit]}`;
 }
 
 export function formatCards(cards) {

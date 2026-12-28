@@ -491,7 +491,14 @@ html, body {
 .playing-card.red { color: var(--card-red); }
 .playing-card.black { color: var(--card-black); }
 
+.playing-card .card-corner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1px;
+}
 .playing-card .card-rank { font-size: 15px; letter-spacing: -0.04em; }
+.playing-card .card-rank.is-ten { letter-spacing: -0.1em; font-size: 13.5px; }
 .playing-card .card-suit-sm { font-size: 12px; }
 .playing-card .card-suit-lg {
   font-size: 23px;
@@ -506,6 +513,7 @@ html, body {
   padding: 3px 4px;
 }
 .playing-card.sm .card-rank { font-size: 12px; }
+.playing-card.sm .card-rank.is-ten { font-size: 10.5px; letter-spacing: -0.1em; }
 .playing-card.sm .card-suit-sm { display: none; }
 .playing-card.sm .card-suit-lg { font-size: 16px; margin-top: 0; }
 
@@ -516,6 +524,7 @@ html, body {
   padding: 5px 7px;
 }
 .playing-card.lg .card-rank { font-size: 18px; }
+.playing-card.lg .card-rank.is-ten { font-size: 16px; letter-spacing: -0.09em; }
 .playing-card.lg .card-suit-lg { font-size: 29px; }
 
 .playing-card.back {
@@ -1503,6 +1512,8 @@ html, body {
   .board-cards .playing-card,
   .card-slot-empty { width: 38px; height: 54px; }
   .board-cards .playing-card .card-rank { font-size: 12.5px; }
+  .board-cards .playing-card .card-rank.is-ten { font-size: 11px; letter-spacing: -0.1em; }
+  .board-cards .playing-card .card-suit-sm { font-size: 10px; }
   .board-cards .playing-card .card-suit-lg { font-size: 18px; }
   .pot-value { font-size: 15px; }
   .status-banner { font-size: 11px; line-height: 1.25; }
@@ -1554,5 +1565,7 @@ html, body {
   .board-cards .playing-card,
   .card-slot-empty { width: 35px; height: 50px; }
   .board-cards .playing-card .card-rank { font-size: 12px; }
+  .board-cards .playing-card .card-rank.is-ten { font-size: 10px; letter-spacing: -0.12em; }
+  .board-cards .playing-card .card-suit-sm { font-size: 9px; }
   .board-cards .playing-card .card-suit-lg { font-size: 16px; }
 }

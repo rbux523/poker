@@ -33,12 +33,13 @@ export function renderCardHtml(card, { size = '', hidden = false, animate = fals
     return `<div class="${classes.filter(Boolean).join(' ')}" aria-label="Face-down card"></div>`;
   }
   classes.push(card.color);
-  const rank = RANK_CHARS[card.rank];
+  const isTen = card.rank === 10;
+  const rank = isTen ? '10' : RANK_CHARS[card.rank];
   const suit = SUIT_SYMBOLS[card.suit];
   return `
-    <div class="${classes.filter(Boolean).join(' ')}" aria-label="${escapeHtml(card.label)}">
-      <div style="display:flex;align-items:center;justify-content:space-between;">
-        <span class="card-rank">${rank}</span>
+    <div class="${classes.filter(Boolean).join(' ')}" aria-label="${escapeHtml(rank + suit)}">
+      <div class="card-corner">
+        <span class="card-rank${isTen ? ' is-ten' : ''}">${rank}</span>
         <span class="card-suit-sm">${suit}</span>
       </div>
       <span class="card-suit-lg">${suit}</span>
