@@ -1373,3 +1373,240 @@ test('KTo positional matrix (UTG fold, HJ usually fold, BTN raise, SB 4 limpers 
   });
   assert.ok(!/strong draw|drawing hand/i.test(riverMedCheck.explanation), `River explanation mentioned draws: ${riverMedCheck.explanation}`);
 });
+
+/* ============================================================================
+ * REGRESSION TESTS FOR HEAVILY RERAISED PREFLOP & ACTION-CLOSING ALL-IN BUGS
+ * ========================================================================== */
+
+test('Hand #7 regression: AA facing $1.10 all-in into $10.40 pot (canRaise=false) must ALWAYS recommend Call, never Fold', () => {
+  const opps = TABLE_PRESETS.casual_home.opponents();
+  const passiveAllInOpp = {
+    seat: 1,
+    name: 'Marcus',
+    position: 'CO',
+    stack: 0,
+    allIn: true,
+    archetype: 'Loose-Passive Friend',
+    profile: { ...opps[0].profile, pfr: 0.03 },
+    preflopAction: 'allin_raise',
+    preflopBetLevel: 5
+  };
+
+  const snap = {
+    decisionIndex: 2,
+    street: 'preflop',
+    heroSeat: 0,
+    heroPosition: 'BTN',
+    heroCards: parseCards('As Ah'),
+    board: [],
+    pot: 1040, // $10.40
+    toCall: 110, // $1.10
+    effectiveToCall: 110,
+    eligibleCurrentPot: 1040,
+    eligibleFinalPot: 1150,
+    currentBet: 575,
+    heroCurrentBet: 465,
+    heroStack: 535,
+    bigBlind: 10,
+    smallBlind: 5,
+    effectiveStack: 575,
+    limpersBefore: 0,
+    raisesBefore: 4, // 5-bet all-in!
+    preflopBetLevel: 5,
+    facingAllIn: true,
+    closesAction: true,
+    allInClosesHand: true,
+    opponentsAllInCount: 1,
+    opponentsAbleToActCount: 0,
+    opponentsInHand: [passiveAllInOpp],
+    playersLeftToAct: [],
+    lastAggressor: { seat: 1, name: 'Marcus', type: 'allin_raise', amount: 110, toAmount: 575, isAllIn: true },
+    preflopAggressor: { seat: 1, name: 'Marcus', type: 'allin_raise', amount: 110, toAmount: 575, isAllIn: true },
+    legalActions: { canAct: true, canFold: true, canCall: true, canRaise: false, canAllIn: false }
+  };
+
+  const callRev = evaluateDecision({ ...snap, chosenAction: { type: 'call', amount: 110, toAmount: 575 } });
+  const foldRev = evaluateDecision({ ...snap, chosenAction: { type: 'fold', amount: 0, toAmount: 465 } });
+
+  assert.equal(callRev.recommendedAction, 'call');
+  assert.equal(callRev.assessment, 'good');
+  assert.equal(callRev.stats.potOdds.requiredEquityPct, 9.6);
+  assert.ok(callRev.stats.rangeEquity.equityPct >= 75, `AA equity should be high, got ${callRev.stats.rangeEquity.equityPct}%`);
+  assert.ok(!/far behind/i.test(callRev.explanation), 'AA must NEVER be described as far behind JJ+, AK');
+  assert.ok(/5-bet/i.test(callRev.situationLabel), `Expected 5-bet label, got ${callRev.situationLabel}`);
+  assert.equal(foldRev.assessment, 'significant_mistake', 'Folding AA facing $1.10 into $10.40 must be graded Significant Mistake');
+});
+
+test('Distinguishes 3-bets, 4-bets, 5-bets, and 6-bets accurately in engine snapshots and coaching labels', () => {
+  const players = make6Players([1000, 1000, 1000, 1000, 1000, 1000]);
+  const table = createTableState({ players, smallBlind: 5, bigBlind: 10, startingStack: 1000, buttonSeat: 0 });
+  let st = startNewHand(table, { rng: createSeededRng(777) });
+
+  // Seat order preflop when BTN=0: UTG=3, HJ=4, CO=5, BTN=0, SB=1, BB=2
+  st = applyAction(st, { type: 'fold' }); // UTG
+  st = applyAction(st, { type: 'fold' }); // HJ
+  st = applyAction(st, { type: 'raise', amount: 30 }); // CO open raises (2-bet)
+  st = applyAction(st, { type: 'raise', amount: 100 }); // BTN (Hero) 3-bets!
+  st = applyAction(st, { type: 'fold' }); // SB
+  st = applyAction(st, { type: 'fold' }); // BB
+  st = applyAction(st, { type: 'raise', amount: 260 }); // CO 4-bets!
+  st = applyAction(st, { type: 'raise', amount: 600 }); // BTN (Hero) 5-bets!
+  st = applyAction(st, { type: 'allin' }); // CO 6-bet jams all-in ($10.00)!
+  st = applyAction(st, { type: 'call' }); // BTN (Hero) calls closing all-in!
+
+  const heroSnaps = st.decisionSnapshots;
+  assert.equal(heroSnaps.length, 3);
+  assert.equal(heroSnaps[0].preflopBetLevel, 2); // Hero faced CO's open raise (2-bet)
+  assert.equal(heroSnaps[1].preflopBetLevel, 4); // Hero faced CO's 4-bet
+  assert.equal(heroSnaps[2].preflopBetLevel, 6); // Hero faced CO's 6-bet all-in!
+  assert.equal(heroSnaps[2].facingAllIn, true);
+  assert.equal(heroSnaps[2].closesAction, true);
+  assert.equal(heroSnaps[2].allInClosesHand, true);
+  assert.equal(heroSnaps[2].legalActions.canRaise, false);
+
+  const rev4Bet = evaluateDecision(heroSnaps[1]);
+  const rev6Bet = evaluateDecision(heroSnaps[2]);
+  assert.ok(/4-bet/i.test(rev4Bet.situationLabel), `Expected 4-bet label, got ${rev4Bet.situationLabel}`);
+  assert.ok(/6-bet/i.test(rev6Bet.situationLabel), `Expected 6-bet label, got ${rev6Bet.situationLabel}`);
+});
+
+test('AA, KK, QQ, and AK facing 3-bets, 4-bets, and 5-bets evaluate actual hand equity vs range accurately', () => {
+  const opps = TABLE_PRESETS.casual_home.opponents();
+  const makeReraiseSnap = ({ cards, betLevel, pot, toCall, heroStack = 800, canRaise = true, allInCloses = false }) => {
+    const opp = {
+      seat: 1,
+      name: 'Priya',
+      position: 'CO',
+      stack: allInCloses ? 0 : 800,
+      allIn: allInCloses,
+      archetype: 'Loose-Passive Friend',
+      profile: { ...opps[3].profile, pfr: 0.04 },
+      preflopAction: allInCloses ? 'allin_raise' : 'reraise',
+      preflopBetLevel: betLevel
+    };
+    return {
+      decisionIndex: 0,
+      street: 'preflop',
+      heroSeat: 0,
+      heroPosition: 'BTN',
+      heroCards: parseCards(cards),
+      board: [],
+      pot,
+      toCall,
+      effectiveToCall: Math.min(toCall, heroStack),
+      eligibleCurrentPot: pot,
+      eligibleFinalPot: pot + Math.min(toCall, heroStack),
+      currentBet: toCall,
+      heroCurrentBet: 0,
+      heroStack,
+      bigBlind: 10,
+      smallBlind: 5,
+      effectiveStack: heroStack,
+      limpersBefore: 0,
+      raisesBefore: betLevel - 1,
+      preflopBetLevel: betLevel,
+      facingAllIn: allInCloses,
+      closesAction: allInCloses,
+      allInClosesHand: allInCloses,
+      opponentsAllInCount: allInCloses ? 1 : 0,
+      opponentsAbleToActCount: allInCloses ? 0 : 1,
+      opponentsInHand: [opp],
+      playersLeftToAct: [],
+      lastAggressor: { seat: 1, name: 'Priya', type: allInCloses ? 'allin_raise' : 'reraise', amount: toCall, toAmount: toCall, isAllIn: allInCloses },
+      preflopAggressor: { seat: 1, name: 'Priya', type: allInCloses ? 'allin_raise' : 'reraise', amount: toCall, toAmount: toCall, isAllIn: allInCloses },
+      legalActions: { canAct: true, canFold: true, canCall: true, canRaise },
+      chosenAction: { type: 'call', amount: toCall, toAmount: toCall }
+    };
+  };
+
+  // AA: raises when canRaise=true on 3-bet/4-bet/5-bet, calls when allInCloses/!canRaise — NEVER folds
+  for (const lvl of [3, 4, 5]) {
+    const openRev = evaluateDecision(makeReraiseSnap({ cards: 'As Ac', betLevel: lvl, pot: 250, toCall: 100, canRaise: true, allInCloses: false }));
+    assert.equal(openRev.recommendedAction, 'raise', `AA should raise ${lvl}-bet when canRaise=true`);
+    const closedRev = evaluateDecision(makeReraiseSnap({ cards: 'As Ac', betLevel: lvl, pot: 1200, toCall: 400, canRaise: false, allInCloses: true }));
+    assert.equal(closedRev.recommendedAction, 'call', `AA should call closing all-in ${lvl}-bet`);
+  }
+
+  // KK: never folds to a passive 3-bet, 4-bet, or 5-bet all-in
+  const kk3 = evaluateDecision(makeReraiseSnap({ cards: 'Ks Kh', betLevel: 3, pot: 140, toCall: 70, canRaise: true, allInCloses: false }));
+  assert.equal(kk3.recommendedAction, 'raise');
+  const kk5AllIn = evaluateDecision(makeReraiseSnap({ cards: 'Ks Kh', betLevel: 5, pot: 1200, toCall: 400, canRaise: false, allInCloses: true }));
+  assert.equal(kk5AllIn.recommendedAction, 'call');
+  assert.ok(kk5AllIn.stats.rangeEquity.equityPct >= 60);
+
+  // QQ: continues vs 3-bet, and calls a closing 4-bet all-in with favorable pot odds (25% needed vs ~50%+ equity)
+  const qq3 = evaluateDecision(makeReraiseSnap({ cards: 'Qs Qh', betLevel: 3, pot: 140, toCall: 70, canRaise: true, allInCloses: false }));
+  assert.ok(['call', 'raise'].includes(qq3.recommendedAction));
+  const qq4AllIn = evaluateDecision(makeReraiseSnap({ cards: 'Qs Qh', betLevel: 4, pot: 900, toCall: 300, canRaise: false, allInCloses: true }));
+  assert.equal(qq4AllIn.recommendedAction, 'call', `QQ facing 25% pot odds closing 4-bet all-in must call (equity ~${qq4AllIn.stats.rangeEquity.equityPct}%)`);
+
+  // AKs & AKo: continue vs 3-bet, and call closing 4-bet/5-bet all-in when equity exceeds pot odds
+  const aks3 = evaluateDecision(makeReraiseSnap({ cards: 'As Ks', betLevel: 3, pot: 140, toCall: 70, canRaise: true, allInCloses: false }));
+  assert.ok(['call', 'raise'].includes(aks3.recommendedAction));
+  const ako4AllIn = evaluateDecision(makeReraiseSnap({ cards: 'As Kd', betLevel: 4, pot: 900, toCall: 250, canRaise: false, allInCloses: true }));
+  assert.equal(ako4AllIn.recommendedAction, 'call', `AKo facing 21.7% pot odds closing 4-bet all-in must call (equity ~${ako4AllIn.stats.rangeEquity.equityPct}%)`);
+});
+
+test('Generic conservative fold rules cannot override profitable action-closing all-in calls (including side pots)', () => {
+  const opps = TABLE_PRESETS.casual_home.opponents();
+  // Even a non-premium hand like 99 facing $1.10 closing all-in into $10.40 (9.6% required equity) has ~22-35% equity -> MUST call!
+  const nonPremSnap = {
+    decisionIndex: 0,
+    street: 'preflop',
+    heroSeat: 0,
+    heroPosition: 'BTN',
+    heroCards: parseCards('9s 9d'),
+    board: [],
+    pot: 1040,
+    toCall: 110,
+    effectiveToCall: 110,
+    eligibleCurrentPot: 1040,
+    eligibleFinalPot: 1150,
+    currentBet: 575,
+    heroCurrentBet: 465,
+    heroStack: 535,
+    bigBlind: 10,
+    smallBlind: 5,
+    effectiveStack: 575,
+    limpersBefore: 0,
+    raisesBefore: 3,
+    preflopBetLevel: 4,
+    facingAllIn: true,
+    closesAction: true,
+    allInClosesHand: true,
+    opponentsAllInCount: 1,
+    opponentsAbleToActCount: 0,
+    opponentsInHand: [{
+      seat: 1, name: 'Marcus', position: 'CO', stack: 0, allIn: true,
+      profile: { ...opps[0].profile, pfr: 0.04 }, preflopAction: 'allin_raise', preflopBetLevel: 4
+    }],
+    playersLeftToAct: [],
+    lastAggressor: { seat: 1, name: 'Marcus', type: 'allin_raise', amount: 110, toAmount: 575, isAllIn: true },
+    legalActions: { canAct: true, canFold: true, canCall: true, canRaise: false },
+    chosenAction: { type: 'call', amount: 110, toAmount: 575 }
+  };
+  const rev99 = evaluateDecision(nonPremSnap);
+  assert.equal(rev99.recommendedAction, 'call', `99 needing only 9.6% equity vs ~${rev99.stats.rangeEquity.equityPct}% closing all-in must call`);
+
+  // Side-pot effective pot odds in real engine:
+  // Seat 1 (SB) has 300, Seat 2 (BB) has 1000, Seat 0 (BTN/Hero) has 500; seats 3,4,5 fold.
+  const players = make6Players([500, 300, 1000, 1000, 1000, 1000]);
+  const table = createTableState({ players, smallBlind: 5, bigBlind: 10, startingStack: 1000, buttonSeat: 0 });
+  let st = startNewHand(table, { rng: createSeededRng(808) });
+  st = applyAction(st, { type: 'fold' }); // UTG
+  st = applyAction(st, { type: 'fold' }); // HJ
+  st = applyAction(st, { type: 'fold' }); // CO
+  st = applyAction(st, { type: 'raise', amount: 400 }); // BTN (Hero) raises to 400 (100 left)
+  st = applyAction(st, { type: 'allin' }); // SB all-in for 300
+  st = applyAction(st, { type: 'allin' }); // BB all-in for 1000!
+  st = applyAction(st, { type: 'call' }); // BTN calls remaining 100 (all-in for 500)!
+
+  const snapSide = st.decisionSnapshots[1];
+  assert.equal(snapSide.effectiveToCall, 100, 'Effective call must be capped at Hero remaining stack (100), not 600');
+  assert.equal(snapSide.hasSidePots, true);
+  // Main pot: 300 * 3 = 900 (all 3 eligible); Side pot 1: (500 - 300) * 2 = 400 (Hero + BB eligible) -> total eligible final pot = 1300!
+  assert.equal(snapSide.eligibleFinalPot, 1300);
+  const revSide = evaluateDecision(snapSide);
+  assert.equal(revSide.stats.potOdds.requiredEquityPct, 7.7); // 100 / 1300 = 7.69%
+  assert.equal(revSide.stats.rangeEquity.sidePotWeighted, true);
+});

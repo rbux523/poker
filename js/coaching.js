@@ -14,7 +14,7 @@
 
 import { getHandNotation, formatCards, formatMoney, getStartingHandCategory } from './deck.js';
 import { classifyMadeHand, analyzeDraws, analyzeBoardTexture } from './evaluator.js';
-import { calculatePotOdds } from './equity.js';
+import { calculatePotOdds, estimateRangeEquity, buildDeterministicEquitySeed } from './equity.js';
 import { getSources } from './sources.js';
 
 export const ASSESSMENT_META = {
@@ -270,20 +270,105 @@ function summarizeTableTendencies(snapshot) {
 }
 
 /**
+ * Computes deterministic public-range equity synchronously for high-leverage
+ * spots (all-ins, heavy reraises) so coaching recommendations and equity readouts
+ * stay mathematically consistent.
+ */
+function resolveDecisionRangeEquity(snapshot, existingRangeEquity = null) {
+  if (existingRangeEquity && typeof existingRangeEquity.equity === 'number') {
+    return existingRangeEquity;
+  }
+  const opponents = snapshot.opponentsInHand || [];
+  if (!snapshot.heroCards || snapshot.heroCards.length !== 2 || opponents.length === 0) {
+    return null;
+  }
+  return estimateRangeEquity({
+    heroCards: snapshot.heroCards,
+    board: snapshot.board || [],
+    opponents,
+    heroSeat: snapshot.heroSeat ?? 0,
+    eligiblePots: snapshot.heroEligiblePots?.length > 1 ? snapshot.heroEligiblePots : null,
+    iterations: 320,
+    seed: buildDeterministicEquitySeed(snapshot)
+  });
+}
+
+function getAllInAndPotContext(snapshot) {
+  const rawToCall = snapshot.toCall || 0;
+  const effectiveToCall =
+    snapshot.effectiveToCall !== undefined
+      ? snapshot.effectiveToCall
+      : Math.min(rawToCall, snapshot.heroStack !== undefined ? snapshot.heroStack : rawToCall);
+  const eligibleCurrentPot =
+    snapshot.eligibleCurrentPot !== undefined ? snapshot.eligibleCurrentPot : (snapshot.pot || 0);
+  const potOdds = calculatePotOdds(eligibleCurrentPot, effectiveToCall);
+  const canRaise = Boolean(snapshot.legalActions?.canRaise);
+  const lastAgg = snapshot.lastAggressor || snapshot.preflopAggressor || null;
+  const behindCount = (snapshot.playersLeftToAct || []).filter((p) => p.seat !== snapshot.heroSeat).length;
+  const closesAction = snapshot.closesAction !== undefined ? snapshot.closesAction : behindCount === 0;
+  const facingAllIn =
+    snapshot.facingAllIn !== undefined
+      ? snapshot.facingAllIn
+      : Boolean(
+          effectiveToCall > 0 &&
+            (lastAgg?.isAllIn ||
+              lastAgg?.type === 'allin_raise' ||
+              lastAgg?.type === 'allin_bet' ||
+              (snapshot.opponentsAllInCount > 0 && snapshot.opponentsAbleToActCount === 0))
+        );
+  const heroAllInOnCall = snapshot.heroStack !== undefined && effectiveToCall > 0 && snapshot.heroStack <= rawToCall;
+  const allOppsAllIn =
+    snapshot.opponentsAbleToActCount !== undefined
+      ? snapshot.opponentsAbleToActCount === 0
+      : facingAllIn && !canRaise;
+  const allInClosesHand =
+    snapshot.allInClosesHand !== undefined
+      ? snapshot.allInClosesHand
+      : Boolean(effectiveToCall > 0 && closesAction && (heroAllInOnCall || allOppsAllIn));
+
+  const heroEligiblePots = snapshot.heroEligiblePots || [];
+  const hasSidePots = Boolean(snapshot.hasSidePots && heroEligiblePots.length > 1);
+  const sidePotNote = hasSidePots
+    ? ` (accounting for eligible side pots: ${heroEligiblePots.map((p) => `${p.name} ${formatMoney(p.amount)}`).join(' + ')})`
+    : '';
+
+  return {
+    effectiveToCall,
+    eligibleCurrentPot,
+    potOdds,
+    canRaise,
+    facingAllIn,
+    closesAction,
+    allInClosesHand,
+    heroEligiblePots,
+    hasSidePots,
+    sidePotNote
+  };
+}
+
+function formatBetLevel(betLevel) {
+  if (betLevel <= 2) return 'open raise';
+  return `${betLevel}-bet`;
+}
+
+/**
  * Produces the preflop strategy recommendation for a given snapshot.
  * Also reused by the Reference Charts (13x13 matrix) so charts and coach always agree!
  */
-export function recommendPreflopStrategy(snapshot) {
+export function recommendPreflopStrategy(snapshot, { rangeEquity = null } = {}) {
   const hand = classifyPreflopHand(snapshot.heroCards);
   const pos = snapshot.heroPosition;
   const bb = snapshot.bigBlind || 10;
   const effBB = (snapshot.effectiveStack || 1000) / bb;
   const limpers = snapshot.limpersBefore || 0;
   const raises = snapshot.raisesBefore || 0;
-  const toCall = snapshot.toCall || 0;
+  const betLevel = snapshot.preflopBetLevel || (raises + 1);
+  const ctx = getAllInAndPotContext(snapshot);
+  const toCall = ctx.effectiveToCall;
   const toCallBB = toCall / bb;
-  const potOdds = calculatePotOdds(snapshot.pot, toCall);
+  const potOdds = ctx.potOdds;
   const table = summarizeTableTendencies(snapshot);
+  let resolvedEquity = rangeEquity;
 
   const isEarly = pos === 'UTG' || pos === 'LJ';
   const isMiddle = pos === 'HJ';
@@ -549,11 +634,11 @@ export function recommendPreflopStrategy(snapshot) {
     }
   }
 
-  // --- 6. FACING A SINGLE RAISE (Section 3: Set-Mining!) ---
+  // --- 6. FACING A SINGLE RAISE (2-BET — Section 3: Set-Mining + All-In Guard!) ---
   else if (situation === 'facing_raise' || situation === 'bb_facing_raise') {
     sources = ['preflop_6max_upswing', 'multiway_preflop_upswing', 'pot_odds_pokerstars'];
 
-    const raiserAction = snapshot.preflopAggressor;
+    const raiserAction = snapshot.preflopAggressor || snapshot.lastAggressor;
     const raiserOpp = (snapshot.opponentsInHand || []).find((o) => o.seat === raiserAction?.seat);
     const raiserPfr = raiserOpp?.profile?.pfr ?? 0.06;
     const raiserIsTightPassive = raiserPfr <= 0.10;
@@ -565,12 +650,42 @@ export function recommendPreflopStrategy(snapshot) {
 
     const stackToCallRatio = toCall > 0 ? snapshot.effectiveStack / toCall : 99;
 
-    if (strong3Bet && snapshot.legalActions?.canRaise) {
-      primary = 'raise';
-      recommendedSizeBB = Math.round(((snapshot.currentBet * (isLate ? 2.8 : 3.2)) / bb) * 2) / 2;
-      if (!hand.isPremium) acceptable = ['call'];
-      principle = '3-bet premium hands for value rather than slow-playing';
-      explanation = `${hand.notation} is strong enough to reraise (3-bet) for value against an open raise.${raiserIsTightPassive ? ' Even against a tighter raiser, your premium hand wants to build the pot and avoid going multiway.' : ' Reraising charges loose callers behind and builds the pot while you are ahead.'}`;
+    // If facing an all-in open shove that closes the action, evaluate showdown equity directly vs pot odds!
+    if (ctx.allInClosesHand) {
+      resolvedEquity = resolveDecisionRangeEquity(snapshot, resolvedEquity);
+      const eq = resolvedEquity?.equity ?? 0;
+      const eqPct = resolvedEquity?.equityPct ?? 0;
+      const req = potOdds.requiredEquity;
+      const reqPct = potOdds.requiredEquityPct;
+
+      if (hand.notation === 'AA' || hand.notation === 'KK' || eq >= req + 0.03) {
+        primary = 'call';
+        principle = 'Compare showdown equity directly against pot odds when calling an all-in closes the action';
+        explanation = `Calling ${formatMoney(toCall)} into ${formatMoney(ctx.eligibleCurrentPot)} (${potOdds.ratioLabel}, requiring ${reqPct}% equity${ctx.sidePotNote}) closes the action so you realize 100% of your showdown equity with no future bets. Against the opponent’s estimated all-in range, ${hand.notation} has ~${eqPct}% estimated equity—clearly above the ${reqPct}% needed, making a call profitable.`;
+      } else if (Math.abs(eq - req) < 0.03) {
+        primary = eq >= req ? 'call' : 'fold';
+        acceptable = [primary === 'call' ? 'fold' : 'call'];
+        closeSpot = true;
+        principle = 'All-in calls near break-even pot odds are close spots';
+        explanation = `Calling ${formatMoney(toCall)} requires ${reqPct}% equity (${potOdds.ratioLabel}${ctx.sidePotNote}), and ${hand.notation} has ~${eqPct}% estimated equity against the opponent’s all-in range. Because this is right near break-even, both calling and folding are defensible.`;
+      } else {
+        primary = 'fold';
+        principle = 'Fold to an all-in when showdown equity falls below required pot odds';
+        explanation = `Even though calling ${formatMoney(toCall)} closes the action, you need ${reqPct}% equity (${potOdds.ratioLabel}${ctx.sidePotNote}) while ${hand.notation} has only ~${eqPct}% estimated equity against the opponent’s estimated all-in range. Folding is the disciplined play.`;
+      }
+    } else if (strong3Bet) {
+      if (ctx.canRaise) {
+        primary = 'raise';
+        recommendedSizeBB = Math.round(((snapshot.currentBet * (isLate ? 2.8 : 3.2)) / bb) * 2) / 2;
+        if (!hand.isPremium) acceptable = ['call'];
+        principle = '3-bet premium hands for value rather than slow-playing';
+        explanation = `${hand.notation} is strong enough to reraise (3-bet) for value against an open raise.${raiserIsTightPassive ? ' Even against a tighter raiser, your premium hand wants to build the pot and avoid going multiway.' : ' Reraising charges loose callers behind and builds the pot while you are ahead.'}`;
+      } else {
+        // Never fall through to fold when a premium hand simply cannot legally raise (e.g. short all-in)!
+        primary = 'call';
+        principle = 'Always continue with premium hands when facing an all-in raise';
+        explanation = `${hand.notation} is far ahead of an open-raising range. Because reraising is not legally available here, calling ${formatMoney(toCall)} is the clear value play.`;
+      }
     } else if (hand.isSmallPair || (hand.pair && hand.hi <= 8)) {
       // Dedicated Set-Mining Model (Section 3 — Hand #1: 44 on BTN vs $0.25 raise + caller)
       sources = ['set_mining_pokernews', 'pot_odds_pokerstars', 'multiway_preflop_upswing'];
@@ -626,26 +741,178 @@ export function recommendPreflopStrategy(snapshot) {
     }
   }
 
-  // --- 7. FACING A RERAISE (3-BET+) ---
+  // --- 7. FACING A RERAISE (3-BET, 4-BET, 5-BET, 6-BET+ & ALL-INS) ---
   else if (situation === 'facing_reraise') {
-    sources = ['preflop_6max_upswing', 'passive_tables_upswing'];
-    const ultraPremium = hand.notation === 'AA' || hand.notation === 'KK' || hand.notation === 'QQ' || hand.notation === 'AKs';
-    const continueCall = hand.notation === 'JJ' || hand.notation === 'TT' || hand.notation === 'AKo' || hand.notation === 'AQs';
+    sources = ['preflop_6max_upswing', 'pot_odds_pokerstars', 'passive_tables_upswing'];
+    resolvedEquity = resolveDecisionRangeEquity(snapshot, resolvedEquity);
 
-    if (ultraPremium && snapshot.legalActions?.canRaise) {
-      primary = 'raise';
-      acceptable = hand.notation === 'QQ' || hand.notation === 'AKs' ? ['call'] : [];
-      principle = 'Continue aggressively with top-of-range premiums facing a 3-bet';
-      explanation = `${hand.notation} is among the very strongest hands in Hold’em. Reraising (4-betting) for value builds the pot while you are heavily favored.`;
-    } else if (continueCall) {
-      primary = 'call';
-      acceptable = hand.notation === 'TT' ? ['fold'] : ['raise'];
-      principle = 'Defend strong hands selectively against 3-bets';
-      explanation = `${hand.notation} is strong enough to continue against a reraise, though against passive home-game players whose 3-bets skew very strong, calling in control is often safer than bloating the pot further.`;
-    } else {
-      primary = 'fold';
-      principle = 'Fold non-premium hands against rare passive reraises';
-      explanation = `Reraises at casual loose-passive tables heavily represent premium hands (JJ+, AK). ${hand.notation} is far behind that range, making a disciplined fold the best play.`;
+    const betLabel = formatBetLevel(betLevel);
+    const nextBetLabel = formatBetLevel(betLevel + 1);
+    const eq = resolvedEquity?.equity ?? 0;
+    const eqPct = resolvedEquity?.equityPct ?? 0;
+    const req = potOdds.requiredEquity;
+    const reqPct = potOdds.requiredEquityPct;
+    const aggAction = snapshot.lastAggressor || snapshot.preflopAggressor;
+    const aggOpp = (snapshot.opponentsInHand || []).find((o) => o.seat === aggAction?.seat);
+    const aggIsPassive = (aggOpp?.profile?.pfr ?? table.avgPfr) <= 0.10;
+    const rangeDesc =
+      betLevel >= 5
+        ? 'a narrow 5-bet+ range (heavily weighted toward KK+, QQ, AK)'
+        : betLevel === 4
+          ? 'a tight 4-bet range (QQ+, JJ, AK)'
+          : 'a strong 3-bet range (TT+/JJ+, AQ+/AK)';
+
+    // A) All-in call that closes the action: compare showdown equity DIRECTLY against effective pot odds!
+    // Generic conservative rules must NEVER override a mathematically profitable closing all-in call.
+    if (ctx.allInClosesHand) {
+      if (hand.notation === 'AA') {
+        primary = 'call';
+        principle = 'Never fold Pocket Aces facing a preflop all-in';
+        explanation = `You hold AA—the strongest starting hand in Texas Hold’em—facing an all-in ${betLabel} for ${formatMoney(toCall)} into ${formatMoney(ctx.eligibleCurrentPot)} (${potOdds.ratioLabel}, requiring only ${reqPct}% equity${ctx.sidePotNote}). Against ${rangeDesc}, AA has ~${eqPct}% estimated equity and actively benefits when opponents put chips in with weaker premiums like KK, QQ, JJ, and AK. Calling is mandatory.`;
+      } else if (hand.notation === 'KK') {
+        primary = 'call';
+        principle = 'Call all-ins with Pocket Kings when heavily favored against a premium range';
+        explanation = `Calling ${formatMoney(toCall)} into ${formatMoney(ctx.eligibleCurrentPot)} (${potOdds.ratioLabel}, requiring ${reqPct}% equity${ctx.sidePotNote}) closes the action so you realize 100% of your showdown equity. Against ${rangeDesc}, KK has ~${eqPct}% estimated equity—trailing only AA while dominating QQ, JJ, and AK—making calling clearly profitable.`;
+      } else if (eq >= req + 0.03) {
+        primary = 'call';
+        principle = 'Compare estimated showdown equity directly against pot odds on action-closing all-in calls';
+        explanation = `Calling ${formatMoney(toCall)} into ${formatMoney(ctx.eligibleCurrentPot)} (${potOdds.ratioLabel}, requiring ${reqPct}% equity${ctx.sidePotNote}) closes the action, meaning you see all five board cards and realize 100% of your showdown equity with no future betting. Against ${rangeDesc}, ${hand.notation} has ~${eqPct}% estimated equity—clearly above the ${reqPct}% needed. Calling is mathematically profitable even against a strong opponent range.`;
+      } else if (Math.abs(eq - req) < 0.03) {
+        primary = eq >= req ? 'call' : 'fold';
+        acceptable = [primary === 'call' ? 'fold' : 'call'];
+        closeSpot = true;
+        principle = 'Treat action-closing all-in calls right near break-even pot odds as close decisions';
+        explanation = `Calling ${formatMoney(toCall)} into ${formatMoney(ctx.eligibleCurrentPot)} requires ${reqPct}% equity (${potOdds.ratioLabel}${ctx.sidePotNote}), and ${hand.notation} has ~${eqPct}% estimated equity against ${rangeDesc}. Because estimated showdown equity sits right next to the break-even threshold, both calling and folding are reasonable.`;
+      } else {
+        primary = 'fold';
+        principle = 'Fold to a closing all-in when showdown equity falls below required pot odds';
+        explanation = `Calling ${formatMoney(toCall)} into ${formatMoney(ctx.eligibleCurrentPot)} requires ${reqPct}% equity (${potOdds.ratioLabel}${ctx.sidePotNote}). Even though calling closes the action, ${hand.notation} has only ~${eqPct}% estimated equity against ${rangeDesc}, making a disciplined fold the best play.`;
+      }
+    }
+    // B) Pocket Aces facing any 3-bet / 4-bet / 5-bet+ (action still open or non-closing all-in)
+    else if (hand.notation === 'AA') {
+      if (ctx.canRaise) {
+        primary = 'raise';
+        if (betLevel === 3) acceptable = ['call'];
+        principle = 'Maximize value with Pocket Aces against preflop aggression';
+        explanation = `You hold AA facing a ${betLabel} (~${eqPct}% estimated equity against ${rangeDesc}). Opponent aggression is a huge advantage for AA because opponents will commit chips with weaker premiums (KK, QQ, JJ, AK). Putting in a ${nextBetLabel} (or moving all-in) builds maximum value.${betLevel === 3 ? ' Calling to trap is only an occasional alternative.' : ''}`;
+      } else {
+        primary = 'call';
+        principle = 'Never fold Pocket Aces facing a preflop reraise';
+        explanation = `You hold AA—the #1 starting hand in Hold’em (~${eqPct}% estimated equity vs ${rangeDesc}, requiring only ${reqPct}% pot odds${ctx.sidePotNote}). Aggression from weaker premiums (KK, QQ, JJ, AK) is exactly what AA wants. Calling is mandatory.`;
+      }
+    }
+    // C) Pocket Kings facing a 3-bet / 4-bet / 5-bet+
+    else if (hand.notation === 'KK') {
+      if (ctx.canRaise) {
+        primary = 'raise';
+        acceptable = ['call'];
+        principle = 'Play Pocket Kings aggressively for value against 3-bets and 4-bets';
+        explanation = `KK is a big favorite (~${eqPct}% estimated equity) against ${rangeDesc}, losing only to AA while dominating QQ, JJ, and AK. Do not fold KK just because a passive player reraises—putting in a ${nextBetLabel} (or calling to keep worse hands in) is strongly profitable.`;
+      } else {
+        primary = 'call';
+        principle = 'Continue with Pocket Kings when ahead of the opponent’s reraising range';
+        explanation = `Facing a ${betLabel} where reraising is unavailable, KK has ~${eqPct}% estimated equity against ${rangeDesc} vs ${reqPct}% required pot odds (${potOdds.ratioLabel}${ctx.sidePotNote}). Calling is clearly profitable.`;
+      }
+    }
+    // D) Pocket Queens facing a 3-bet / 4-bet / 5-bet+
+    else if (hand.notation === 'QQ') {
+      if (betLevel === 3) {
+        if (ctx.canRaise) {
+          primary = aggIsPassive ? 'call' : 'raise';
+          acceptable = [primary === 'call' ? 'raise' : 'call'];
+          closeSpot = true;
+          principle = 'Continue with Pocket Queens against 3-bets, adjusting aggression to opponent tightness';
+          explanation = `QQ is well ahead of ${rangeDesc} (~${eqPct}% estimated equity). ${aggIsPassive ? 'Against a passive opponent whose 3-bet skews tight, calling keeps worse hands in and controls variance, while 4-betting for value is also a strong alternative.' : '4-betting for value builds the pot against weaker premiums and draws, while calling in control is a solid alternative.'}`;
+        } else {
+          primary = 'call';
+          principle = 'Continue with Pocket Queens against a 3-bet';
+          explanation = `Facing a 3-bet (${potOdds.ratioLabel}, needing ${reqPct}% equity${ctx.sidePotNote}), QQ has ~${eqPct}% estimated equity against ${rangeDesc}, making a call clearly preferable.`;
+        }
+      } else {
+        // Facing a 4-bet or 5-bet+ with QQ: compare equity directly against pot odds!
+        if (eq >= req + 0.05) {
+          primary = 'call';
+          if (ctx.canRaise && betLevel === 4) acceptable = ['raise'];
+          else if (betLevel >= 5 && toCallBB >= 35 && aggIsPassive) marginalActions = ['fold'];
+          principle = 'Weigh Pocket Queens’ equity against pot odds in 4-bet and 5-bet pots';
+          explanation = `Facing a ${betLabel} (${potOdds.ratioLabel}, requiring ${reqPct}% equity${ctx.sidePotNote}), QQ has ~${eqPct}% estimated equity against ${rangeDesc}. Because your equity clears the price being offered, calling is preferred${acceptable.includes('raise') ? ' (5-betting is an aggressive alternative)' : ''}.`;
+        } else if (eq >= req - 0.04) {
+          primary = 'call';
+          acceptable = ['fold'];
+          closeSpot = true;
+          principle = 'Pocket Queens faces a close decision against deep, narrow 4-bet/5-bet ranges';
+          explanation = `Against ${rangeDesc}, QQ has ~${eqPct}% estimated equity compared to ${reqPct}% required pot odds (${potOdds.ratioLabel}${ctx.sidePotNote}). Both calling and folding are reasonable here—calling is stronger when pot odds are favorable or the opponent can have JJ/AK, while folding gains merit when very deep against an ultra-tight player.`;
+        } else {
+          primary = 'fold';
+          acceptable = ['call'];
+          closeSpot = true;
+          principle = 'Consider folding QQ only when deep pot odds fall short against an ultra-tight 5-bet range';
+          explanation = `Facing a heavy ${betLabel} requiring ${reqPct}% equity (${potOdds.ratioLabel}${ctx.sidePotNote}), QQ’s ~${eqPct}% estimated equity against ${rangeDesc} falls slightly short of the price. Folding is defensible here, though calling remains a reasonable alternative if your opponent can ever widen to JJ or bluff.`;
+        }
+      }
+    }
+    // E) AKs / AKo facing a 3-bet / 4-bet / 5-bet+
+    else if (hand.notation === 'AKs' || hand.notation === 'AKo') {
+      if (betLevel === 3) {
+        if (ctx.canRaise) {
+          primary = hand.suited && !aggIsPassive ? 'raise' : 'call';
+          acceptable = [primary === 'call' ? 'raise' : 'call'];
+          closeSpot = true;
+          principle = 'Continue with Ace-King against 3-bets using strong equity and AA/KK blockers';
+          explanation = `${hand.notation} blocks combinations of AA and KK and carries ~${eqPct}% estimated equity against ${rangeDesc}. Both calling and 4-betting are strong lines depending on whether you want to keep weaker hands in or build the pot preflop.`;
+        } else {
+          primary = 'call';
+          principle = 'Continue with Ace-King against a 3-bet';
+          explanation = `With ~${eqPct}% estimated equity against ${rangeDesc} (and blockers to AA/KK) compared to ${reqPct}% required pot odds (${potOdds.ratioLabel}${ctx.sidePotNote}), calling with ${hand.notation} is clearly profitable.`;
+        }
+      } else {
+        if (eq >= req + 0.04) {
+          primary = 'call';
+          if (ctx.canRaise && hand.suited && betLevel === 4) acceptable = ['raise'];
+          principle = 'Evaluate Ace-King against 4-bets and 5-bets using pot odds and blockers';
+          explanation = `${hand.notation} blocks AA and KK and holds ~${eqPct}% estimated equity against ${rangeDesc}, clearing the ${reqPct}% pot odds required (${potOdds.ratioLabel}${ctx.sidePotNote}). Calling is preferred here.`;
+        } else if (eq >= req - 0.04) {
+          primary = 'call';
+          acceptable = ['fold'];
+          closeSpot = true;
+          principle = 'Ace-King is a close equity-vs-odds decision facing heavy 4-bets and 5-bets';
+          explanation = `Even though ${hand.notation} blocks AA and KK, its ~${eqPct}% estimated equity against ${rangeDesc} sits close to the ${reqPct}% pot odds required (${potOdds.ratioLabel}${ctx.sidePotNote}). Both calling and folding are reasonable depending on how narrow you judge the opponent’s range.`;
+        } else {
+          primary = 'fold';
+          marginalActions = ['call'];
+          principle = 'Fold Ace-King to deep, ultra-tight 5-bets when pot odds do not cover your equity';
+          explanation = `Facing a large ${betLabel} requiring ${reqPct}% equity (${potOdds.ratioLabel}${ctx.sidePotNote}), ${hand.notation} has ~${eqPct}% estimated equity against ${rangeDesc}. Even with AA/KK blockers, folding is disciplined when you are deep and need significantly more equity than you hold.`;
+        }
+      }
+    }
+    // F) Other hands (JJ, TT, AQs, etc.) — ALWAYS check pot-odds / equity guard first!
+    else {
+      const clearlyProfitableOdds = eq >= req + 0.06 && (ctx.facingAllIn || toCall <= ctx.eligibleCurrentPot * 0.25);
+      const continue3Bet = betLevel === 3 && (hand.notation === 'JJ' || hand.notation === 'TT' || hand.notation === 'AQs');
+
+      if (clearlyProfitableOdds) {
+        primary = 'call';
+        acceptable = ctx.facingAllIn ? [] : ['fold'];
+        principle = 'Do not fold hands whose estimated equity clearly exceeds favorable pot odds';
+        explanation = `Even against ${rangeDesc}, you only need ${reqPct}% equity to call ${formatMoney(toCall)} into ${formatMoney(ctx.eligibleCurrentPot)} (${potOdds.ratioLabel}${ctx.sidePotNote}), while ${hand.notation} carries ~${eqPct}% estimated equity. Folding here would give up too much pot equity for the price.`;
+      } else if (continue3Bet && eq >= req - 0.03) {
+        primary = 'call';
+        acceptable = hand.notation === 'TT' ? ['fold'] : (ctx.canRaise ? ['raise', 'fold'] : ['fold']);
+        principle = 'Defend strong hands selectively against 3-bets';
+        explanation = `${hand.notation} has ~${eqPct}% estimated equity against ${rangeDesc} (${potOdds.ratioLabel}, ${reqPct}% immediate pot odds). Calling in control is reasonable, though folding conservatively is also acceptable against a very tight passive 3-bettor.`;
+      } else {
+        primary = 'fold';
+        if (eq >= req && !ctx.facingAllIn) {
+          marginalActions = ['call'];
+        }
+        principle = `Fold non-premium hands against a ${betLabel} when equity and playability fall short`;
+        const realizationNote =
+          eq >= req
+            ? ` Although raw preflop equity (~${eqPct}%) is near the immediate ${reqPct}% price, non-premium hands struggle to realize that equity across future betting rounds against a tight ${betLabel} range.`
+            : ` With only ~${eqPct}% estimated equity against ${rangeDesc} compared to ${reqPct}% required pot odds (${potOdds.ratioLabel}${ctx.sidePotNote}), calling is unprofitable.`;
+        explanation = `A ${betLabel} at a casual loose-passive table heavily represents ${rangeDesc}.${realizationNote} Folding ${hand.notation} preserves your stack for stronger spots.`;
+      }
     }
   }
 
@@ -656,6 +923,10 @@ export function recommendPreflopStrategy(snapshot) {
     acceptable,
     marginalActions,
     recommendedSizeBB,
+    betLevel,
+    facingAllIn: ctx.facingAllIn,
+    allInClosesHand: ctx.allInClosesHand,
+    resolvedEquity,
     principle,
     explanation,
     sources,
@@ -670,7 +941,8 @@ function loRank(hand) {
 }
 
 function evaluatePreflopDecision(snapshot, rangeEquity) {
-  const rec = recommendPreflopStrategy(snapshot);
+  const rec = recommendPreflopStrategy(snapshot, { rangeEquity });
+  const finalRangeEquity = rec.resolvedEquity || rangeEquity;
   const chosenRaw = snapshot.chosenAction?.type || 'fold';
   const chosen = normalizeActionGroup(chosenRaw);
   const bb = snapshot.bigBlind || 10;
@@ -712,7 +984,11 @@ function evaluatePreflopDecision(snapshot, rangeEquity) {
       assessment = rec.hand.isPremium || rec.hand.isStrongValue ? 'significant_mistake' : 'likely_mistake';
       mistakeTags.push('incorrect_fold');
     } else if (chosen === 'fold' && (rec.primary === 'call' || rec.primary === 'check')) {
-      assessment = rec.primary === 'check' ? 'significant_mistake' : 'likely_mistake';
+      const massiveEquityFold =
+        rec.allInClosesHand &&
+        finalRangeEquity &&
+        finalRangeEquity.equity >= rec.potOdds.requiredEquity + 0.12;
+      assessment = rec.primary === 'check' || rec.hand.isPremium || massiveEquityFold ? 'significant_mistake' : 'likely_mistake';
       mistakeTags.push('incorrect_fold');
     } else if (chosen === 'call' && rec.primary === 'raise') {
       assessment = rec.hand.isPremium ? 'likely_mistake' : 'marginal';
@@ -771,14 +1047,14 @@ function evaluatePreflopDecision(snapshot, rangeEquity) {
     mistakeTags,
     principle: rec.principle,
     explanation: `${rec.explanation}${sizingNote} ${feedbackTail}`.trim(),
-    situationLabel: formatPreflopSituation(rec.situation, snapshot.limpersBefore),
+    situationLabel: formatPreflopSituation(rec.situation, snapshot.limpersBefore, rec.betLevel, rec.facingAllIn),
     handCategory: rec.hand.category,
     handNotation: rec.hand.notation,
     stats: {
       potOdds: includePotOdds ? rec.potOdds : null,
       effectiveStackBB: Number(((snapshot.effectiveStack || 0) / bb).toFixed(1)),
       spr: snapshot.spr,
-      rangeEquity
+      rangeEquity: finalRangeEquity
     },
     sources: getSources(rec.sources),
     engineNote: 'Heuristic training recommendation (not a solved GTO output).'
@@ -830,13 +1106,15 @@ function evaluatePostflopDecision(snapshot, rangeEquity) {
   const made = classifyMadeHand(snapshot.heroCards, snapshot.board);
   const drawInfo = analyzeDraws(snapshot.heroCards, snapshot.board);
   const tex = analyzeBoardTexture(snapshot.board);
-  const potOdds = calculatePotOdds(snapshot.pot, snapshot.toCall);
+  const ctx = getAllInAndPotContext(snapshot);
+  const potOdds = ctx.potOdds;
+  let resolvedEquity = rangeEquity;
   const table = summarizeTableTendencies(snapshot);
   const opps = snapshot.activeOpponentCount || 1;
   const isMultiway = opps >= 2;
   const isVeryMultiway = opps >= 3;
   const isRiver = snapshot.street === 'river';
-  const facingBet = snapshot.toCall > 0;
+  const facingBet = ctx.effectiveToCall > 0;
 
   // Section 15: Accurate bet-size percentage relative to pot IMMEDIATELY BEFORE the bet!
   const streetActions = snapshot.streetActions || [];
@@ -1153,6 +1431,26 @@ function evaluatePostflopDecision(snapshot, rangeEquity) {
         sources = ['passive_tables_upswing', 'multiway_tips_gtowizard', 'quick_tips_upswing'];
       }
     }
+
+    // Consistency guard for postflop all-in calls that close the action (100% showdown equity realized)
+    if (ctx.allInClosesHand && primary === 'fold' && !isRiver) {
+      resolvedEquity = resolveDecisionRangeEquity(snapshot, resolvedEquity);
+      const eq = resolvedEquity?.equity ?? 0;
+      const eqPct = resolvedEquity?.equityPct ?? 0;
+      const req = potOdds.requiredEquity;
+      const reqPct = potOdds.requiredEquityPct;
+      if (eq >= req + 0.05) {
+        primary = 'call';
+        acceptable = [];
+        closeSpot = false;
+        principle = 'Call action-closing all-ins when showdown equity clearly beats required pot odds';
+        explanation = `Facing an all-in that closes the action (${potOdds.ratioLabel}, requiring only ${reqPct}% equity${ctx.sidePotNote}), you see the full runout with zero future betting. Your ${made.detailedCategory}${drawInfo.draws.length ? ` + ${drawInfo.draws.join(' + ')}` : ''} carries ~${eqPct}% estimated showdown equity against the opponent’s estimated range—clearly above the ${reqPct}% needed, making calling profitable.`;
+        sources = ['pot_odds_pokerstars', 'outs_pokerstars'];
+      } else if (eq >= req - 0.02) {
+        acceptable = acceptable.includes('call') ? acceptable : [...acceptable, 'call'];
+        closeSpot = true;
+      }
+    }
   }
 
   // Grade Hero's actual chosen action
@@ -1266,7 +1564,7 @@ function evaluatePostflopDecision(snapshot, rangeEquity) {
       rawNextCardProbPct: isRiver ? 0 : Number((drawInfo.nextCardProb * 100).toFixed(1)),
       byRiverProbPct: isRiver ? 0 : Number((drawInfo.cleanByRiverProb * 100).toFixed(1)),
       ruleOf4Or2Pct: isRiver ? 0 : Number((drawInfo.ruleOf4Or2Approx * 100).toFixed(1)),
-      rangeEquity
+      rangeEquity: resolvedEquity
     },
     sources: getSources(sources),
     engineNote: 'Heuristic training recommendation based strictly on information visible when you acted.'
@@ -1311,7 +1609,7 @@ function formatPostflopRec(action, sizeFrac, pot) {
   return capitalize(action);
 }
 
-function formatPreflopSituation(sit, limpers) {
+function formatPreflopSituation(sit, limpers, betLevel = 2, facingAllIn = false) {
   const map = {
     unopened: 'Unopened pot',
     sb_unopened: 'Small Blind (unopened)',
@@ -1320,9 +1618,9 @@ function formatPreflopSituation(sit, limpers) {
     sb_facing_limps: `Small Blind vs ${limpers} limper${limpers > 1 ? 's' : ''}`,
     bb_facing_limps: `Big Blind option vs ${limpers} limper${limpers > 1 ? 's' : ''}`,
     bb_option: 'Big Blind option',
-    facing_raise: 'Facing a raise',
-    bb_facing_raise: 'Big Blind facing a raise',
-    facing_reraise: 'Facing a reraise (3-bet+)'
+    facing_raise: facingAllIn ? 'Facing an all-in open raise' : 'Facing a raise',
+    bb_facing_raise: facingAllIn ? 'Big Blind facing an all-in raise' : 'Big Blind facing a raise',
+    facing_reraise: `Facing ${facingAllIn ? 'an all-in ' : 'a '}${formatBetLevel(Math.max(3, betLevel))}`
   };
   return map[sit] || sit;
 }

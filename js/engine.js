@@ -335,10 +335,25 @@ export function captureDecisionSnapshot(state, seat, chosenAction) {
   const preflopActions = state.actions.filter((a) => a.street === 'preflop');
   const streetActions = state.actions.filter((a) => a.street === state.street);
 
-  // Count limpers and raises before Hero preflop
+  // Count limpers and raises before Hero preflop, plus exact bet level per opponent
   const voluntaryPreflop = preflopActions.filter((a) => !['sb', 'bb', 'rebuy', 'uncalled_return'].includes(a.type));
   const limpersBefore = voluntaryPreflop.filter((a) => a.type === 'limp').length;
-  const raisesBefore = voluntaryPreflop.filter((a) => a.type === 'raise' || a.type === 'reraise' || a.type === 'allin_raise').length;
+  let runningBetLevel = 1;
+  const seatPreflopInfo = new Map();
+  for (const act of voluntaryPreflop) {
+    if (act.type === 'raise' || act.type === 'reraise' || act.type === 'allin_raise') {
+      runningBetLevel += 1;
+      seatPreflopInfo.set(act.seat, { action: act.type, betLevel: runningBetLevel });
+    } else if (!seatPreflopInfo.has(act.seat) || act.type === 'call') {
+      const prev = seatPreflopInfo.get(act.seat);
+      seatPreflopInfo.set(act.seat, {
+        action: prev ? prev.action : act.type,
+        betLevel: prev ? prev.betLevel : runningBetLevel
+      });
+    }
+  }
+  const raisesBefore = runningBetLevel - 1;
+  const preflopBetLevel = runningBetLevel; // 1=unopened/limped, 2=open raise, 3=3-bet, 4=4-bet, 5=5-bet+
 
   // Players behind Hero who still have to act on this street (STRICTLY excluding Hero!)
   const orderAfterHero = getClockwiseSeats(state.players, seat);
@@ -394,6 +409,41 @@ export function captureDecisionSnapshot(state, seat, chosenAction) {
         .filter((a) => a.type === 'call').length
     : 0;
 
+  // Effective call & exact side-pot-aware eligible pot calculation when facing a bet/all-in
+  const effectiveToCall = Math.min(legal.toCall, hero.stack);
+  let heroEligiblePots = [];
+  let eligibleFinalPot = state.pot + effectiveToCall;
+  let eligibleCurrentPot = state.pot;
+  let hasSidePots = false;
+  if (effectiveToCall > 0) {
+    const hypPlayers = state.players.map((pl) => ({
+      seat: pl.seat,
+      folded: pl.folded,
+      totalBet: pl.seat === seat ? pl.totalBet + effectiveToCall : pl.totalBet
+    }));
+    const hypPots = calculateSidePots(hypPlayers);
+    hasSidePots = hypPots.length > 1;
+    heroEligiblePots = hypPots
+      .filter((pt) => pt.eligibleSeats.includes(seat))
+      .map((pt) => ({ name: pt.name, amount: pt.amount, eligibleSeats: pt.eligibleSeats.slice() }));
+    const sumEligible = heroEligiblePots.reduce((s, pt) => s + pt.amount, 0);
+    if (sumEligible > 0) {
+      eligibleFinalPot = sumEligible;
+      eligibleCurrentPot = Math.max(0, eligibleFinalPot - effectiveToCall);
+    }
+  }
+
+  const facingAllIn = Boolean(
+    effectiveToCall > 0 &&
+    (lastAggressorAction?.isAllIn || (opponentsAllInCount > 0 && opponentsAbleToActCount === 0))
+  );
+  const closesAction = playersLeftToAct.length === 0;
+  const allInClosesHand = Boolean(
+    effectiveToCall > 0 &&
+    closesAction &&
+    (hero.stack <= legal.toCall || opponentsAbleToActCount === 0)
+  );
+
   // Determine whether Hero is in position postflop (acts last among remaining non-folded players)
   const postflopOrder = getClockwiseSeats(state.players, state.buttonSeat).filter(
     (s) => !state.players[s].sittingOut && !state.players[s].folded
@@ -412,6 +462,14 @@ export function captureDecisionSnapshot(state, seat, chosenAction) {
     board: state.board.map((c) => ({ ...c })),
     pot: state.pot,
     toCall: legal.toCall,
+    effectiveToCall,
+    eligibleCurrentPot,
+    eligibleFinalPot,
+    heroEligiblePots,
+    hasSidePots,
+    facingAllIn,
+    closesAction,
+    allInClosesHand,
     currentBet: state.currentBet,
     heroCurrentBet: hero.currentBet,
     heroStack: hero.stack,
@@ -436,19 +494,25 @@ export function captureDecisionSnapshot(state, seat, chosenAction) {
     isOutOfPosition,
     limpersBefore,
     raisesBefore,
+    preflopBetLevel,
     playersLeftToAct,
-    opponentsInHand: activeOpponents.map((o) => ({
-      seat: o.seat,
-      name: o.name,
-      position: o.position,
-      stack: o.stack,
-      currentBet: o.currentBet,
-      totalBet: o.totalBet,
-      allIn: o.allIn,
-      archetype: o.archetype,
-      profile: o.profile ? { ...o.profile } : null,
-      lastAction: o.lastAction ? { ...o.lastAction } : null
-    })),
+    opponentsInHand: activeOpponents.map((o) => {
+      const pInfo = seatPreflopInfo.get(o.seat);
+      return {
+        seat: o.seat,
+        name: o.name,
+        position: o.position,
+        stack: o.stack,
+        currentBet: o.currentBet,
+        totalBet: o.totalBet,
+        allIn: o.allIn,
+        archetype: o.archetype,
+        profile: o.profile ? { ...o.profile } : null,
+        lastAction: o.lastAction ? { ...o.lastAction } : null,
+        preflopAction: pInfo?.action || o.lastAction?.type || 'call',
+        preflopBetLevel: pInfo?.betLevel || 1
+      };
+    }),
     streetActions: streetActions.map((a) => ({ ...a })),
     allActionsSoFar: state.actions.map((a) => ({ ...a })),
     lastAggressor: lastAggressorAction ? { ...lastAggressorAction } : null,

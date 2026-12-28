@@ -17,7 +17,7 @@ import {
 } from './engine.js';
 import { evaluateBestHand } from './evaluator.js';
 import { chooseOpponentAction, TABLE_PRESETS, cloneOpponents, assignRandomTableAvatars } from './opponents.js';
-import { estimateRangeEquity, estimateActualCardsEquity } from './equity.js';
+import { estimateRangeEquity, estimateActualCardsEquity, buildDeterministicEquitySeed } from './equity.js';
 import { evaluateHandDecisions } from './coaching.js';
 import { recordCompletedHand, recordDrillDecision } from './stats.js';
 import {
@@ -1031,16 +1031,30 @@ class PokerTrainerApp {
   async computeReviewEquitiesAsync(snapshots) {
     if (!snapshots || snapshots.length === 0) return;
     const handNum = this.tableState?.handNumber;
-    const items = snapshots.map((snap) => ({
-      key: snap.decisionIndex,
-      heroCards: snap.heroCards,
-      board: snap.board,
-      opponents: snap.opponentsInHand,
-      iterations: 380
-    }));
+    const reviewByKey = new Map((this.lastReviews || []).map((r) => [r.decisionIndex, r]));
+
+    // Preserve synchronous rangeEquity already used by the coaching engine so UI and explanation always match
+    const items = [];
+    for (const snap of snapshots) {
+      const existing = reviewByKey.get(snap.decisionIndex)?.stats?.rangeEquity;
+      if (existing) {
+        this.lastEquityMap[snap.decisionIndex] = existing;
+      } else {
+        items.push({
+          key: snap.decisionIndex,
+          heroCards: snap.heroCards,
+          board: snap.board,
+          opponents: snap.opponentsInHand,
+          heroSeat: snap.heroSeat ?? 0,
+          eligiblePots: snap.heroEligiblePots?.length > 1 ? snap.heroEligiblePots : null,
+          iterations: 380,
+          seed: buildDeterministicEquitySeed(snap)
+        });
+      }
+    }
 
     try {
-      const results = await this.runEquityTask('batchRangeEquity', { items });
+      const results = items.length ? await this.runEquityTask('batchRangeEquity', { items }) : [];
       if (!this.tableState || this.tableState.handNumber !== handNum) return;
 
       for (const res of results || []) {

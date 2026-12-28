@@ -310,8 +310,9 @@ export function renderDecisionCardHtml(review, { showActualEquityNote = null } =
   const mathChips = [];
   mathChips.push(`<span class="math-chip">Position: <strong>${escapeHtml(review.heroPosition)}</strong></span>`);
   mathChips.push(`<span class="math-chip">Pot: <strong>${formatMoney(review.pot)}</strong></span>`);
-  if (review.toCall > 0) {
-    mathChips.push(`<span class="math-chip">To Call: <strong>${formatMoney(review.toCall)}</strong></span>`);
+  const effectiveCallDisplay = review.stats?.potOdds?.toCall ?? review.toCall;
+  if (effectiveCallDisplay > 0) {
+    mathChips.push(`<span class="math-chip">To Call: <strong>${formatMoney(effectiveCallDisplay)}</strong></span>`);
     if (review.stats?.originalBetPct > 0 && review.street !== 'preflop') {
       const priorTitle = review.stats.potBeforeOriginalBet
         ? `Original bet relative to ${formatMoney(review.stats.potBeforeOriginalBet)} pot before the bet (excluding subsequent calls)`

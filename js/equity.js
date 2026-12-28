@@ -104,16 +104,27 @@ export function scoreStartingHand(c1, c2) {
 
 /**
  * Returns the top percentage threshold (0..1) of starting hands an opponent is
- * plausibly holding given ONLY their public profile and public preflop action.
+ * plausibly holding given ONLY their public profile, public preflop action,
+ * and preflop bet level (2-bet open, 3-bet, 4-bet, 5-bet+).
  */
-export function estimateOpponentRangePercent(opponent, preflopActionType = 'call') {
+export function estimateOpponentRangePercent(opponent, preflopActionType = 'call', betLevel = null) {
   const vpip = opponent?.profile?.vpip ?? 0.42;
   const pfr = opponent?.profile?.pfr ?? 0.10;
+  const level = betLevel ?? opponent?.preflopBetLevel ?? null;
 
-  if (preflopActionType === 'reraise' || preflopActionType === 'allin_raise') {
-    return Math.max(0.04, Math.min(0.18, pfr * 0.65));
+  if (level >= 5 && (preflopActionType === 'reraise' || preflopActionType === 'allin_raise')) {
+    // 5-bet+ range: ultra-narrow top premiums (approx. KK+, AKs, QQ, AKo — ~2.5-5.5%)
+    return Math.max(0.024, Math.min(0.06, pfr * 0.45 + 0.018));
   }
-  if (preflopActionType === 'raise') {
+  if (level === 4 && (preflopActionType === 'reraise' || preflopActionType === 'allin_raise')) {
+    // 4-bet range: narrow premium range (approx. QQ+, AK, JJ — ~3.5-8.5%)
+    return Math.max(0.035, Math.min(0.09, pfr * 0.55 + 0.025));
+  }
+  if (preflopActionType === 'reraise' || preflopActionType === 'allin_raise' || level === 3) {
+    // 3-bet range: strong linear/premium range (~4.5-16%)
+    return Math.max(0.045, Math.min(0.16, pfr * 0.75 + 0.025));
+  }
+  if (preflopActionType === 'raise' || level === 2) {
     return Math.max(0.08, Math.min(0.32, pfr * 1.25));
   }
   if (preflopActionType === 'limp') {
@@ -121,6 +132,20 @@ export function estimateOpponentRangePercent(opponent, preflopActionType = 'call
     return Math.max(0.25, Math.min(0.75, vpip * 1.1));
   }
   return Math.max(0.18, Math.min(0.70, vpip));
+}
+
+/**
+ * Deterministic numeric seed derived solely from public decision info so
+ * synchronous coaching equity checks and worker equity results stay consistent.
+ */
+export function buildDeterministicEquitySeed({ heroCards = [], board = [], pot = 0, toCall = 0, heroPosition = '' } = {}) {
+  const key = `${heroCards.map((c) => c.code).join('')}|${board.map((c) => c.code).join('')}|${pot}|${toCall}|${heroPosition}`;
+  let h = 2166136261;
+  for (let i = 0; i < key.length; i++) {
+    h ^= key.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  return (h >>> 0) || 1;
 }
 
 /**
@@ -150,6 +175,8 @@ export function estimateRangeEquity({
   heroCards,
   board = [],
   opponents = [],
+  heroSeat = 0,
+  eligiblePots = null,
   iterations = 450,
   seed = null
 }) {
@@ -164,19 +191,30 @@ export function estimateRangeEquity({
 
   // Build range pools per opponent from public info ONLY (never hidden hole cards)
   const pools = [];
+  const oppSeats = [];
   const rangeSummaries = [];
   for (let i = 0; i < oppCount; i++) {
     const opp = opponents[i] || {};
     const actionType = opp.preflopAction || opp.lastAction?.type || 'call';
-    const pct = estimateOpponentRangePercent(opp, actionType);
+    const betLevel = opp.preflopBetLevel || null;
+    const pct = estimateOpponentRangePercent(opp, actionType, betLevel);
     const capped = actionType === 'limp';
     pools.push(buildRangePool(remaining, pct, capped));
+    oppSeats.push(opp.seat ?? (i + 1));
     const oppName = opp.name || `Opponent ${i + 1}`;
-    rangeSummaries.push(`${oppName} (${actionType}: ~${Math.round(pct * 100)}%${capped ? ' capped' : ''})`);
+    const levelTag = betLevel >= 3 && (actionType === 'reraise' || actionType === 'allin_raise') ? `${betLevel}-bet` : actionType;
+    rangeSummaries.push(`${oppName} (${levelTag}: ~${Math.round(pct * 100)}%${capped ? ' capped' : ''})`);
   }
+
+  const useSidePots = Array.isArray(eligiblePots) && eligiblePots.length > 1;
+  const totalEligiblePot = useSidePots
+    ? eligiblePots.reduce((s, p) => s + (p.amount || 0), 0)
+    : 0;
 
   let wins = 0;
   let ties = 0;
+  let potWeightedShareSum = 0;
+  let completedIters = 0;
   const needBoard = 5 - board.length;
   const hero7 = new Array(7);
   const opp7 = new Array(7);
@@ -225,21 +263,48 @@ export function estimateRangeEquity({
     const heroScore = evaluateScoreFast(hero7);
 
     let bestOpp = -1;
+    const scoreBySeat = useSidePots ? new Map([[heroSeat, heroScore]]) : null;
     for (let o = 0; o < oppHands.length; o++) {
       opp7[0] = oppHands[o].c1;
       opp7[1] = oppHands[o].c2;
       for (let k = 0; k < 5; k++) opp7[2 + k] = runout[k];
       const s = evaluateScoreFast(opp7);
       if (s > bestOpp) bestOpp = s;
+      if (scoreBySeat) scoreBySeat.set(oppSeats[o], s);
     }
 
+    completedIters++;
     if (heroScore > bestOpp) wins++;
     else if (heroScore === bestOpp) ties++;
+
+    if (useSidePots && totalEligiblePot > 0) {
+      let iterWon = 0;
+      for (const ep of eligiblePots) {
+        let bestInPot = heroScore;
+        let tiedCount = 1;
+        for (const sId of ep.eligibleSeats) {
+          if (sId === heroSeat) continue;
+          const oppScore = scoreBySeat.get(sId);
+          if (oppScore === undefined) continue;
+          if (oppScore > bestInPot) {
+            bestInPot = oppScore;
+            tiedCount = 0;
+          } else if (oppScore === bestInPot && tiedCount > 0) {
+            tiedCount++;
+          }
+        }
+        if (bestInPot === heroScore && tiedCount > 0) {
+          iterWon += ep.amount / tiedCount;
+        }
+      }
+      potWeightedShareSum += iterWon / totalEligiblePot;
+    }
   }
 
-  const total = Math.max(1, iterations);
-  const equity = (wins + ties * 0.5) / total;
-  const methodology = `Approximate Monte Carlo estimate (${total} random board/hand samples, excluding your hole cards and visible board, never using hidden opponent cards) vs ${oppCount} opponent range${oppCount > 1 ? 's' : ''} estimated from public VPIP/PFR & actions: ${rangeSummaries.join('; ')}. Does not model future betting or equity realization.`;
+  const total = Math.max(1, completedIters);
+  const rawEquity = (wins + ties * 0.5) / total;
+  const equity = useSidePots && totalEligiblePot > 0 ? potWeightedShareSum / total : rawEquity;
+  const methodology = `Approximate Monte Carlo estimate (${total} random board/hand samples, excluding your hole cards and visible board, never using hidden opponent cards) vs ${oppCount} opponent range${oppCount > 1 ? 's' : ''} estimated from public VPIP/PFR & actions: ${rangeSummaries.join('; ')}.${useSidePots ? ' Weighted across main and side pots Hero is eligible to win.' : ' Does not model future betting or equity realization.'}`;
   return {
     equity,
     equityPct: Number((equity * 100).toFixed(1)),
@@ -248,6 +313,7 @@ export function estimateRangeEquity({
     iterations: total,
     opponentCount: oppCount,
     rangeSummaries,
+    sidePotWeighted: useSidePots,
     methodology,
     mode: 'range',
     label: `Approx. equity vs ${oppCount} public opponent range${oppCount > 1 ? 's' : ''} (${total} samples)`
