@@ -4,9 +4,36 @@
  * They NEVER inspect other players' hole cards or undealt future cards.
  */
 
-import { randomFloat } from './deck.js';
+import { createDeck, randomFloat } from './deck.js';
 import { classifyMadeHand, analyzeDraws, analyzeBoardTexture } from './evaluator.js';
 import { calculatePotOdds, scoreStartingHand } from './equity.js';
+
+// Precompute empirical starting-hand percentile rank (0.0 = AA, 1.0 = worst hand)
+// across all 1,326 Texas Hold'em two-card combinations so bot VPIP/PFR settings
+// calibrate accurately to real realized frequencies.
+const ALL_HAND_SCORES_DESC = (() => {
+  const deck = createDeck();
+  const scores = [];
+  for (let i = 0; i < deck.length; i++) {
+    for (let j = i + 1; j < deck.length; j++) {
+      scores.push(scoreStartingHand(deck[i], deck[j]));
+    }
+  }
+  scores.sort((a, b) => b - a);
+  return scores;
+})();
+
+function getHandTopPercentile(c1, c2) {
+  const s = scoreStartingHand(c1, c2);
+  let lo = 0;
+  let hi = ALL_HAND_SCORES_DESC.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >>> 1;
+    if (ALL_HAND_SCORES_DESC[mid] > s) lo = mid + 1;
+    else hi = mid;
+  }
+  return (lo + 1) / ALL_HAND_SCORES_DESC.length;
+}
 
 export const TRAIT_METADATA = [
   { key: 'vpip', label: 'VPIP (Hands Played)', min: 0.12, max: 0.80, step: 0.02 },
@@ -219,8 +246,9 @@ function clamp(v, lo, hi) {
   return Math.max(lo, Math.min(hi, v));
 }
 
-function positionBonus(position, awareness) {
-  const map = { UTG: -9, LJ: -5, HJ: -2, CO: 4, BTN: 9, 'BTN/SB': 6, SB: -1, BB: 2 };
+function positionPercentileAdj(position, awareness) {
+  // Negative tightens range (early pos), positive widens range (late pos)
+  const map = { UTG: -0.10, LJ: -0.06, HJ: -0.02, CO: 0.05, BTN: 0.12, 'BTN/SB': 0.08, SB: 0.03, BB: 0.06 };
   return (map[position] || 0) * awareness;
 }
 
@@ -245,62 +273,64 @@ export function chooseOpponentAction(publicView, ownHoleCards, legalActions, pro
 
 function choosePreflopAction(view, me, holeCards, legal, prof, rng) {
   const roll = randomFloat(rng);
-  const rawScore = scoreStartingHand(holeCards[0], holeCards[1]);
-  const posAdj = positionBonus(me.position, prof.positionalAwareness);
+  const topPct = getHandTopPercentile(holeCards[0], holeCards[1]); // 0.01 = AA, 0.50 = median
+  const posAdj = positionPercentileAdj(me.position, prof.positionalAwareness);
   const suited = holeCards[0].suit === holeCards[1].suit;
   const pair = holeCards[0].rank === holeCards[1].rank;
 
-  // Count prior preflop raises and limps
+  // Count prior preflop raises, limps, and callers
   const preActions = view.actions.filter((a) => a.street === 'preflop');
   const raises = preActions.filter((a) => ['raise', 'reraise', 'allin_raise'].includes(a.type));
   const limps = preActions.filter((a) => a.type === 'limp');
+  const callersAfterRaise = raises.length > 0 ? preActions.filter((a) => a.type === 'call').length : 0;
 
-  // Effective threshold derived from VPIP & PFR (higher VPIP -> lower score threshold)
-  const vpipThreshold = clamp(82 - prof.vpip * 72, 22, 68);
-  const raiseThreshold = clamp(92 - prof.pfr * 110, 56, 86);
+  // Slight organic randomness so bots vary borderline hands naturally
+  const noise = (randomFloat(rng) - 0.5) * 0.08;
+  const suitedPairBonus = (suited ? 0.04 : 0) + (pair ? 0.04 : 0);
 
-  // Small noise so bots don't play identically every hand
-  const noise = (randomFloat(rng) - 0.5) * 8;
-  const handVal = rawScore + posAdj + noise + (suited && limps.length >= 1 ? 4 : 0) + (pair && limps.length >= 1 ? 4 : 0);
-
-  // Case 1: Unopened or only limpers before us (currentBet === bigBlind)
+  // Case 1: Unopened or only limpers before us (no raises yet)
   if (raises.length === 0) {
-    // BB option to check or raise over limpers
+    const raiseCutoff = clamp(prof.pfr + posAdj * 0.55 + noise * 0.4, 0.025, 0.45);
+
+    // Big Blind option: check for free or raise strong hands over limpers
     if (legal.canCheck) {
-      if (legal.canRaise && handVal >= raiseThreshold + 2 && roll < 0.72 + prof.pfr) {
-        const size = clampRaise(
-          Math.round((3 + limps.length) * view.bigBlind),
-          legal
-        );
+      if (legal.canRaise && topPct <= raiseCutoff * (limps.length >= 2 ? 0.85 : 1.0) && roll < 0.85) {
+        const size = clampRaise(Math.round((3 + Math.min(3, limps.length)) * view.bigBlind), legal);
         return { type: 'raise', amount: size };
       }
       return { type: 'check' };
     }
 
-    // Should we raise (open or isolate)?
-    const wantsRaise =
-      legal.canRaise &&
-      (handVal >= raiseThreshold || (rawScore >= 82 && roll < 0.85)) &&
-      roll > prof.limpFreq * 0.45;
-
-    if (wantsRaise) {
-      const mult = limps.length > 0 ? 3 + Math.min(3, limps.length) : 2.5 + (randomFloat(rng) < 0.4 ? 0.5 : 0);
+    // Should this player raise (open-raise or isolate limpers)?
+    // Passive high-limp players occasionally limp even medium-strong hands instead of raising
+    const passiveLimpTrap = topPct > 0.04 && roll < prof.limpFreq * 0.25;
+    if (legal.canRaise && topPct <= raiseCutoff && !passiveLimpTrap) {
+      const mult = limps.length > 0
+        ? 3 + Math.min(3, limps.length)
+        : 2.5 + (randomFloat(rng) < 0.45 ? 0.5 : 0);
       const target = clampRaise(Math.round(mult * view.bigBlind), legal);
       return { type: 'raise', amount: target };
     }
 
-    // Loose-passive players love limping in (or overlimping behind limpers)
-    const limpBonus = limps.length * 4 + (me.position === 'SB' ? 6 : 0);
-    const limpThreshold = vpipThreshold - limpBonus;
-    if (legal.canCall && handVal >= limpThreshold) {
-      // Tight-aggressive bots rarely limp; they either raise or fold
-      if (prof.limpFreq < 0.08 && limps.length === 0 && rawScore < raiseThreshold) {
-        if (legal.canRaise && handVal >= vpipThreshold + 4) {
+    // Limping / overlimping: calibrated directly to prof.vpip and prof.limpFreq
+    // When limpers are already in (or SB completing for 0.5 BB), loose players widen further
+    const multiLimpPull = limps.length > 0 ? Math.min(0.14, limps.length * 0.05) * (0.4 + prof.limpFreq) : 0;
+    const sbDiscount = me.position === 'SB' ? 0.08 * (0.4 + prof.limpFreq) : 0;
+    const vpipCutoff = clamp(prof.vpip + posAdj + multiLimpPull + sbDiscount + suitedPairBonus + noise, 0.08, 0.92);
+
+    if (legal.canCall && topPct <= vpipCutoff) {
+      // Tight-aggressive players (very low limpFreq) prefer raising or folding over open-limping
+      if (prof.limpFreq < 0.08 && limps.length === 0) {
+        if (legal.canRaise && topPct <= raiseCutoff + 0.06) {
           return { type: 'raise', amount: clampRaise(Math.round(2.5 * view.bigBlind), legal) };
         }
         return { type: 'fold' };
       }
-      if (randomFloat(rng) < Math.max(0.25, prof.limpFreq * 1.4 + (limps.length > 0 ? 0.25 : 0))) {
+      // Loose-passive players limp cleanly whenever hand is in their VPIP range
+      const limpContinueChance = limps.length > 0 || me.position === 'SB'
+        ? clamp(0.65 + prof.limpFreq * 0.7, 0.65, 0.98)
+        : clamp(0.45 + prof.limpFreq * 1.15, 0.45, 0.96);
+      if (roll < limpContinueChance) {
         return { type: 'call' };
       }
     }
@@ -311,25 +341,31 @@ function choosePreflopAction(view, me, holeCards, legal, prof, rng) {
   // Case 2: Facing a raise or reraise
   const facingReraise = raises.length >= 2;
   const raiseSizeBB = view.currentBet / view.bigBlind;
-  const sizePenalty = Math.max(0, (raiseSizeBB - 3) * (1.2 + prof.betSizeSensitivity * 2.8));
+  const sizePenalty = Math.max(0, (raiseSizeBB - 3) * (0.025 + prof.betSizeSensitivity * 0.055));
   const potOdds = calculatePotOdds(view.pot, legal.toCall);
 
-  // 3-bet / 4-bet with monsters (or occasional aggressive light 3-bet)
-  const reraiseThreshold = facingReraise ? 91 : clamp(89 - prof.pfr * 35, 76, 89);
-  if (legal.canRaise && handVal >= reraiseThreshold + sizePenalty * 0.35 && roll < 0.65 + prof.pfr) {
+  // 3-bet / 4-bet with top premiums (wider for aggressive players)
+  const threeBetCutoff = facingReraise
+    ? clamp(0.025 + prof.pfr * 0.08, 0.02, 0.055)
+    : clamp(0.03 + prof.pfr * 0.28 + posAdj * 0.15 - sizePenalty * 0.3, 0.025, 0.14);
+
+  if (legal.canRaise && topPct <= threeBetCutoff && roll < 0.72 + prof.pfr * 0.5) {
     const target = clampRaise(Math.round(view.currentBet * (facingReraise ? 2.4 : 2.8)), legal);
     return { type: 'raise', amount: target };
   }
 
-  // Calling a raise
-  const callThreshold =
-    clamp(78 - prof.callRaiseFreq * 52, 28, 72) +
-    sizePenalty +
-    (facingReraise ? 12 : 0) -
-    (potOdds.requiredEquity < 0.22 ? 6 : 0) -
-    (me.position === 'BB' ? 5 : 0);
+  // Calling a raise: loose-passive players call raises wide (especially if already limped or in BB)
+  const alreadyInvestedBonus = me.currentBet > 0 ? 0.08 + (me.position === 'BB' ? 0.06 : 0.04) : 0;
+  const multiwayCallBonus = callersAfterRaise > 0 ? Math.min(0.10, callersAfterRaise * 0.04) : 0;
+  const potOddsBonus = potOdds.requiredEquity < 0.24 ? 0.06 : 0;
+  const baseCallRange = prof.vpip * (0.45 + prof.callRaiseFreq * 0.75);
+  const callCutoff = clamp(
+    baseCallRange + posAdj * 0.5 + alreadyInvestedBonus + multiwayCallBonus + potOddsBonus + suitedPairBonus * 0.7 - sizePenalty - (facingReraise ? 0.24 : 0) + noise,
+    facingReraise ? 0.04 : 0.09,
+    0.85
+  );
 
-  if (legal.canCall && handVal >= callThreshold) {
+  if (legal.canCall && topPct <= callCutoff) {
     return { type: 'call' };
   }
 

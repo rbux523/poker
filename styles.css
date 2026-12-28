@@ -1508,3 +1508,23 @@ html, body {
   .matrix-cell { font-size: 8.5px; }
   .review-sheet { padding: 14px; }
 }
+
+/* Narrow iPhone portrait refinement (375px–430px): extra center breathing room for 5 river cards */
+@media (max-width: 430px) {
+  .felt-rail { min-height: 472px; }
+  .seat { width: 84px; }
+  .seat[data-seat="0"] { top: 86%; width: 152px; }
+  .seat[data-seat="1"] { left: 14%; top: 67%; }
+  .seat[data-seat="2"] { left: 14%; top: 26%; }
+  .seat[data-seat="3"] { left: 34%; top: 12%; }
+  .seat[data-seat="4"] { left: 66%; top: 12%; }
+  .seat[data-seat="5"] { left: 86%; top: 26%; }
+  .seat[data-seat="6"] { left: 86%; top: 67%; }
+
+  .table-center { top: 46%; width: 68%; }
+  .board-cards { gap: 3px; min-height: 52px; }
+  .board-cards .playing-card,
+  .card-slot-empty { width: 35px; height: 50px; }
+  .board-cards .playing-card .card-rank { font-size: 12px; }
+  .board-cards .playing-card .card-suit-lg { font-size: 16px; }
+}
