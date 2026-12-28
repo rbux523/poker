@@ -8,7 +8,7 @@ import { TABLE_PRESETS } from './opponents.js';
 import { createInitialStatsState, createEmptyBucket } from './stats.js';
 
 export const STORAGE_KEY = 'holdem-coach-state-v1';
-const PROFILE_TUNING_VERSION = 3;
+const PROFILE_TUNING_VERSION = 4;
 
 export function createDefaultSettings() {
   return {
