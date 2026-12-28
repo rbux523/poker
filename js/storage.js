@@ -8,6 +8,7 @@ import { TABLE_PRESETS } from './opponents.js';
 import { createInitialStatsState, createEmptyBucket } from './stats.js';
 
 export const STORAGE_KEY = 'holdem-coach-state-v1';
+const PROFILE_TUNING_VERSION = 2;
 
 export function createDefaultSettings() {
   return {
@@ -16,6 +17,7 @@ export function createDefaultSettings() {
     startingStack: 200,
     animationSpeed: 'normal', // 'normal' | 'fast' | 'instant'
     presetId: 'casual_home',
+    profileTuningVersion: PROFILE_TUNING_VERSION,
     heroAvatar: null,
     heroCharacterName: null,
     opponents: TABLE_PRESETS.casual_home.opponents(),
@@ -56,28 +58,55 @@ export function loadPersistedState(customStorage = null) {
     const parsed = JSON.parse(raw);
     if (!parsed || typeof parsed !== 'object') return defaults;
 
+    const presetId = parsed.settings?.presetId || defaults.settings.presetId;
+    const needsProfileUpgrade =
+      presetId !== 'custom' &&
+      TABLE_PRESETS[presetId] &&
+      (parsed.settings?.profileTuningVersion || 1) < PROFILE_TUNING_VERSION;
+
+    let loadedOpponents =
+      Array.isArray(parsed.settings?.opponents) && parsed.settings.opponents.length === 5
+        ? parsed.settings.opponents
+        : defaults.settings.opponents;
+
+    if (needsProfileUpgrade) {
+      const freshPreset = TABLE_PRESETS[presetId].opponents();
+      loadedOpponents = freshPreset.map((fp, i) => ({
+        ...fp,
+        name: loadedOpponents[i]?.name || fp.name,
+        avatar: loadedOpponents[i]?.avatar || null
+      }));
+    }
+
+    let activeGame =
+      parsed.activeGame &&
+      parsed.activeGame.tableState &&
+      Array.isArray(parsed.activeGame.tableState.players) &&
+      parsed.activeGame.tableState.players.length === 6
+        ? parsed.activeGame
+        : null;
+
+    if (needsProfileUpgrade && activeGame) {
+      for (let i = 1; i < activeGame.tableState.players.length; i++) {
+        activeGame.tableState.players[i].profile = { ...loadedOpponents[i - 1].profile };
+        activeGame.tableState.players[i].archetype = loadedOpponents[i - 1].archetype;
+      }
+    }
+
     return {
       version: 1,
       settings: {
         ...defaults.settings,
         ...(parsed.settings || {}),
-        opponents:
-          Array.isArray(parsed.settings?.opponents) && parsed.settings.opponents.length === 5
-            ? parsed.settings.opponents
-            : defaults.settings.opponents
+        profileTuningVersion: PROFILE_TUNING_VERSION,
+        opponents: loadedOpponents
       },
       stats: {
         session: { ...createEmptyBucket(), ...(parsed.stats?.session || {}) },
         lifetime: { ...createEmptyBucket(), ...(parsed.stats?.lifetime || {}) },
         mistakeBank: Array.isArray(parsed.stats?.mistakeBank) ? parsed.stats.mistakeBank : []
       },
-      activeGame:
-        parsed.activeGame &&
-        parsed.activeGame.tableState &&
-        Array.isArray(parsed.activeGame.tableState.players) &&
-        parsed.activeGame.tableState.players.length === 6
-          ? parsed.activeGame
-          : null
+      activeGame
     };
   } catch {
     return defaults;

@@ -53,34 +53,34 @@ export const DEFAULT_HOME_GAME_OPPONENTS = [
     id: 'opp-1',
     name: 'Marcus',
     archetype: 'Loose-Passive Rec',
-    description: 'Limps frequently, calls raises wide, plays straightforward postflop.',
+    description: 'Limps frequently, calls raises wide, rarely raises preflop without a monster.',
     profile: {
-      vpip: 0.48,
-      pfr: 0.09,
-      limpFreq: 0.36,
-      callRaiseFreq: 0.64,
+      vpip: 0.50,
+      pfr: 0.03,
+      limpFreq: 0.46,
+      callRaiseFreq: 0.68,
       postflopAggression: 0.24,
       bluffFreq: 0.08,
-      drawChase: 0.68,
-      weakPairCall: 0.64,
-      betSizeSensitivity: 0.38,
-      positionalAwareness: 0.25
+      drawChase: 0.72,
+      weakPairCall: 0.68,
+      betSizeSensitivity: 0.35,
+      positionalAwareness: 0.22
     }
   },
   {
     id: 'opp-2',
     name: 'Devon',
     archetype: 'Calling Station',
-    description: 'Rarely folds preflop or postflop; calls down with weak pairs and draws.',
+    description: 'Limps almost everything, hates folding any pair or draw, virtually never raises preflop.',
     profile: {
-      vpip: 0.64,
-      pfr: 0.06,
-      limpFreq: 0.48,
-      callRaiseFreq: 0.82,
+      vpip: 0.66,
+      pfr: 0.02,
+      limpFreq: 0.60,
+      callRaiseFreq: 0.84,
       postflopAggression: 0.16,
       bluffFreq: 0.04,
-      drawChase: 0.86,
-      weakPairCall: 0.88,
+      drawChase: 0.88,
+      weakPairCall: 0.90,
       betSizeSensitivity: 0.18,
       positionalAwareness: 0.15
     }
@@ -89,54 +89,54 @@ export const DEFAULT_HOME_GAME_OPPONENTS = [
     id: 'opp-3',
     name: 'Tessa',
     archetype: 'Loose Occasional Bluffer',
-    description: 'Plays lots of hands and takes occasional stabs when checked to.',
+    description: 'Limps preflop often and takes occasional postflop stabs when checked to.',
     profile: {
-      vpip: 0.46,
-      pfr: 0.15,
-      limpFreq: 0.28,
-      callRaiseFreq: 0.56,
-      postflopAggression: 0.46,
-      bluffFreq: 0.24,
-      drawChase: 0.62,
-      weakPairCall: 0.50,
-      betSizeSensitivity: 0.45,
-      positionalAwareness: 0.40
+      vpip: 0.48,
+      pfr: 0.05,
+      limpFreq: 0.40,
+      callRaiseFreq: 0.60,
+      postflopAggression: 0.44,
+      bluffFreq: 0.22,
+      drawChase: 0.66,
+      weakPairCall: 0.54,
+      betSizeSensitivity: 0.42,
+      positionalAwareness: 0.35
     }
   },
   {
     id: 'opp-4',
     name: 'Priya',
-    archetype: 'Moderately Aggressive',
-    description: 'Raises strong hands, isolates limpers, and applies pressure in position.',
+    archetype: 'Selective Raiser',
+    description: 'The most active friend at the table, still limps often and mostly raises strong hands.',
     profile: {
-      vpip: 0.29,
-      pfr: 0.21,
-      limpFreq: 0.06,
-      callRaiseFreq: 0.44,
-      postflopAggression: 0.60,
-      bluffFreq: 0.20,
-      drawChase: 0.55,
-      weakPairCall: 0.36,
-      betSizeSensitivity: 0.62,
-      positionalAwareness: 0.78
+      vpip: 0.34,
+      pfr: 0.08,
+      limpFreq: 0.24,
+      callRaiseFreq: 0.50,
+      postflopAggression: 0.52,
+      bluffFreq: 0.16,
+      drawChase: 0.58,
+      weakPairCall: 0.42,
+      betSizeSensitivity: 0.55,
+      positionalAwareness: 0.60
     }
   },
   {
     id: 'opp-5',
     name: 'Sam',
     archetype: 'Loose Draw Chaser',
-    description: 'Loves suited cards and connectors; rarely folds flush or straight draws.',
+    description: 'Loves limping suited cards and connectors; almost never folds flush or straight draws.',
     profile: {
-      vpip: 0.52,
-      pfr: 0.10,
-      limpFreq: 0.38,
-      callRaiseFreq: 0.68,
-      postflopAggression: 0.28,
-      bluffFreq: 0.10,
+      vpip: 0.54,
+      pfr: 0.03,
+      limpFreq: 0.48,
+      callRaiseFreq: 0.70,
+      postflopAggression: 0.26,
+      bluffFreq: 0.09,
       drawChase: 0.92,
-      weakPairCall: 0.56,
-      betSizeSensitivity: 0.30,
-      positionalAwareness: 0.25
+      weakPairCall: 0.60,
+      betSizeSensitivity: 0.28,
+      positionalAwareness: 0.22
     }
   }
 ];
@@ -327,11 +327,11 @@ function choosePreflopAction(view, me, holeCards, legal, prof, rng) {
 
   // Case 1: Unopened or only limpers before us (no raises yet)
   if (raises.length === 0) {
-    const raiseCutoff = clamp(prof.pfr + posAdj * 0.55 + noise * 0.4, 0.025, 0.45);
+    const raiseCutoff = clamp(prof.pfr + posAdj * 0.45 + noise * 0.25, 0.012, 0.45);
 
     // Big Blind option: check for free or raise strong hands over limpers
     if (legal.canCheck) {
-      if (legal.canRaise && topPct <= raiseCutoff * (limps.length >= 2 ? 0.85 : 1.0) && roll < 0.85) {
+      if (legal.canRaise && topPct <= raiseCutoff * (limps.length >= 2 ? 0.75 : 0.9) && roll < 0.75) {
         const size = clampRaise(Math.round((3 + Math.min(3, limps.length)) * view.bigBlind), legal);
         return { type: 'raise', amount: size };
       }
@@ -339,8 +339,8 @@ function choosePreflopAction(view, me, holeCards, legal, prof, rng) {
     }
 
     // Should this player raise (open-raise or isolate limpers)?
-    // Passive high-limp players occasionally limp even medium-strong hands instead of raising
-    const passiveLimpTrap = topPct > 0.04 && roll < prof.limpFreq * 0.25;
+    // Passive high-limp players often limp even good hands instead of raising preflop
+    const passiveLimpTrap = topPct > 0.025 && roll < prof.limpFreq * 0.55;
     if (legal.canRaise && topPct <= raiseCutoff && !passiveLimpTrap) {
       const mult = limps.length > 0
         ? 3 + Math.min(3, limps.length)
