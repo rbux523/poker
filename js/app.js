@@ -47,7 +47,8 @@ import {
   renderStatsView,
   renderReferenceView,
   renderSettingsModal,
-  renderActionSummaryLine
+  renderActionSummaryLine,
+  buildAiHandSummary
 } from './ui.js';
 
 const SPEED_TIMINGS = {
@@ -299,6 +300,10 @@ class PokerTrainerApp {
       reviewOutcomeBanner: document.getElementById('review-outcome-banner'),
       reviewShowdownStrip: document.getElementById('review-showdown-strip'),
       reviewDecisions: document.getElementById('review-decisions'),
+      reviewAiText: document.getElementById('review-ai-text'),
+      btnCopyAiReview: document.getElementById('btn-copy-ai-review'),
+      tableAiText: document.getElementById('table-ai-text'),
+      btnCopyAiTable: document.getElementById('btn-copy-ai-table'),
       btnReviewClose: document.getElementById('btn-review-close'),
       btnReviewNext: document.getElementById('btn-review-next'),
       btnReviewNextBottom: document.getElementById('btn-review-next-bottom'),
@@ -361,6 +366,13 @@ class PokerTrainerApp {
     });
     this.el.btnReviewNext.addEventListener('click', () => this.dealNextHand());
     this.el.btnReviewNextBottom.addEventListener('click', () => this.dealNextHand());
+
+    this.el.btnCopyAiReview.addEventListener('click', () => this.copyAiSummary(this.el.reviewAiText, this.el.btnCopyAiReview));
+    this.el.btnCopyAiTable.addEventListener('click', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      this.copyAiSummary(this.el.tableAiText, this.el.btnCopyAiTable);
+    });
 
     // Settings Modal
     this.el.settingsOpenBtn.addEventListener('click', () => this.openSettingsModal());
@@ -512,6 +524,41 @@ class PokerTrainerApp {
 
     this.renderActionDock();
     this.renderHandHistory();
+    this.updateAiSummaryBoxes();
+  }
+
+  updateAiSummaryBoxes() {
+    if (!this.tableState) return;
+    const presetName = TABLE_PRESETS[this.persisted.settings.presetId]?.name || 'Custom Table';
+    const text = buildAiHandSummary(this.tableState, {
+      reviews: this.tableState.handComplete ? this.lastReviews : [],
+      equityMap: this.lastEquityMap,
+      presetName,
+      actionLog: formatActionLog(this.tableState),
+      revealedOpponents: this.postFoldRevealOpponents,
+      runoutBoard: this.postFoldRunoutBoard
+    });
+    if (this.el.tableAiText) this.el.tableAiText.value = text;
+    if (this.el.reviewAiText && this.tableState.handComplete) this.el.reviewAiText.value = text;
+  }
+
+  async copyAiSummary(textareaEl, buttonEl) {
+    if (!textareaEl) return;
+    const text = textareaEl.value;
+    const originalLabel = buttonEl.textContent;
+    try {
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        await navigator.clipboard.writeText(text);
+      } else {
+        textareaEl.select();
+        document.execCommand('copy');
+      }
+      buttonEl.textContent = 'Copied!';
+    } catch {
+      textareaEl.select();
+      try { document.execCommand('copy'); buttonEl.textContent = 'Copied!'; } catch { buttonEl.textContent = 'Select & Copy'; }
+    }
+    setTimeout(() => { buttonEl.textContent = originalLabel; }, 1800);
   }
 
   renderActionDock() {
@@ -887,6 +934,7 @@ class PokerTrainerApp {
     }
 
     this.el.reviewOverlay.classList.remove('hidden');
+    this.updateAiSummaryBoxes();
   }
 
   async computeReviewEquitiesAsync(snapshots) {
@@ -911,6 +959,7 @@ class PokerTrainerApp {
           slot.innerHTML = `Est. Range Equity: <strong>${res.equityPct}%</strong>`;
         }
       }
+      this.updateAiSummaryBoxes();
 
       // Optional informational-only revealed-cards equity footnote if hand went to showdown
       const st = this.tableState;

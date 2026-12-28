@@ -701,3 +701,120 @@ export function formatHandRevealLine(player, evalRes, payout) {
   const won = payout > 0 ? ` (+${payout} pot)` : '';
   return `${player.name} (${player.position}): ${cards}${label}${won}`;
 }
+
+/**
+ * Generates a structured, leak-free Markdown summary of the current or completed
+ * hand suitable for pasting into an AI chatbot to discuss Hero's decisions.
+ * Never reveals opponents' hidden cards while the hand is still in progress.
+ */
+export function buildAiHandSummary(state, {
+  reviews = [],
+  equityMap = {},
+  presetName = 'Casual Home Game',
+  actionLog = [],
+  revealedOpponents = false,
+  runoutBoard = null
+} = {}) {
+  if (!state || !state.players?.length) return '';
+
+  const hero = state.players.find((p) => p.isHuman) || state.players[0];
+  const isFinished = Boolean(state.handComplete);
+  const lines = [];
+
+  lines.push(
+    `I am practicing ${state.players.length}-handed No-Limit Texas Hold'em for a casual, loose-passive home game (${presetName} preset, blinds ${state.smallBlind}/${state.bigBlind}).`
+  );
+  lines.push(
+    isFinished
+      ? 'Please review my decisions street by street, tell me whether I played each spot well against these loose-passive opponents, and let me know whether you agree or disagree with the app coach notes below.'
+      : 'This hand is currently in progress. Based ONLY on the public info and my hole cards below, how should I think about this spot?'
+  );
+  lines.push('');
+
+  // Table & Player Profiles
+  lines.push(`## Hand #${state.handNumber} Setup`);
+  lines.push(`- Blinds: ${state.smallBlind} / ${state.bigBlind} | Street: ${state.street.toUpperCase()} | Current Pot: ${state.pot}`);
+  lines.push(`- Your seat: **You (${hero.position})** | Hole cards: **${formatCards(hero.holeCards)}** | Current stack: ${hero.stack}`);
+  lines.push('- Opponents:');
+  for (const p of state.players) {
+    if (p.isHuman) continue;
+    const pr = p.profile || {};
+    const statsStr = pr.vpip !== undefined
+      ? `VPIP ${Math.round(pr.vpip * 100)}%, PFR ${Math.round(pr.pfr * 100)}%, Limp ${Math.round(pr.limpFreq * 100)}%, Weak-pair call ${Math.round(pr.weakPairCall * 100)}%, Draw chase ${Math.round(pr.drawChase * 100)}%`
+      : p.archetype;
+    lines.push(`  - ${p.name} (${p.position}, ${p.archetype} — ${statsStr}) | Stack: ${p.stack}`);
+  }
+  lines.push('');
+
+  // Visible Board
+  const visibleBoard = runoutBoard || state.board || [];
+  if (visibleBoard.length > 0) {
+    lines.push(`## Community Board`);
+    lines.push(`- ${formatCards(visibleBoard)}${runoutBoard && state.board.length < 5 ? ' (optional post-fold runout)' : ''}`);
+    lines.push('');
+  }
+
+  // Chronological Action Log
+  lines.push('## Hand Action (Chronological)');
+  let lastStreet = '';
+  for (const entry of actionLog) {
+    if (entry.street !== lastStreet) {
+      lastStreet = entry.street;
+      let boardSnippet = '';
+      if (lastStreet === 'flop' && state.board.length >= 3) boardSnippet = ` [${formatCards(state.board.slice(0, 3))}]`;
+      else if (lastStreet === 'turn' && state.board.length >= 4) boardSnippet = ` [${formatCards(state.board.slice(0, 4))}]`;
+      else if (lastStreet === 'river' && state.board.length >= 5) boardSnippet = ` [${formatCards(state.board.slice(0, 5))}]`;
+      lines.push(`**${lastStreet.toUpperCase()}${boardSnippet}**`);
+    }
+    lines.push(`- ${entry.text}`);
+  }
+  lines.push('');
+
+  // Showdown & Outcome (ONLY when hand is finished!)
+  if (isFinished && state.showdown) {
+    const payout = state.showdown.payouts?.[hero.seat] || 0;
+    const net = payout - hero.totalBet;
+    lines.push('## Result & Showdown');
+    for (const potRes of state.showdown.potResults || []) {
+      const winners = potRes.winnerSeats.map((s) => state.players[s].name).join(' & ');
+      lines.push(`- ${potRes.name} (${potRes.amount}): Won by ${winners} (${potRes.winningLabel})`);
+    }
+    lines.push(`- Your net chips: ${net >= 0 ? '+' : ''}${net}`);
+
+    const revealed = state.players.filter(
+      (p) =>
+        p.holeCards.length === 2 &&
+        (p.isHuman || (!p.folded && !state.showdown.uncontested) || revealedOpponents)
+    );
+    if (revealed.length > 1) {
+      lines.push('- Revealed hands:');
+      for (const p of revealed) {
+        lines.push(`  - ${p.name} (${p.position}): ${formatCards(p.holeCards)}`);
+      }
+    }
+    lines.push('');
+  }
+
+  // Hero's Decisions & App Coach Notes (ONLY after hand completes!)
+  if (isFinished && reviews.length > 0) {
+    lines.push("## My Decisions & App Coach's Review");
+    reviews.forEach((rev, idx) => {
+      const eq = equityMap[rev.decisionIndex] || rev.stats?.rangeEquity;
+      const boardTxt = rev.board?.length ? formatCards(rev.board) : 'Preflop';
+      lines.push(`${idx + 1}. **${rev.street.toUpperCase()} (${rev.heroPosition})** — Board: ${boardTxt} | Pot: ${rev.pot} | To Call: ${rev.toCall}`);
+      lines.push(`   - My decision: **${rev.chosenLabel}**`);
+      lines.push(`   - App coach assessment: **${rev.assessmentMeta?.label || rev.assessment}** (Recommended: ${rev.recommendedLabel}${rev.acceptableLabels?.length ? `; Alternatives: ${rev.acceptableLabels.join(', ')}` : ''})`);
+      if (rev.madeHand) lines.push(`   - Hand / Draws: ${rev.madeHand}${rev.draws?.length ? ` + ${rev.draws.join(', ')}` : ''}`);
+      if (rev.toCall > 0 && rev.stats?.potOdds) {
+        lines.push(`   - Math: Pot odds ${rev.stats.potOdds.ratioLabel} (need ${rev.stats.potOdds.requiredEquityPct}%)${rev.stats.outs > 0 ? ` | ${rev.stats.outs} outs (~${rev.stats.cleanOuts} clean, ${rev.stats.nextCardProbPct}% next card)` : ''}${eq ? ` | Est. range equity ~${eq.equityPct}%` : ''}`);
+      } else if (eq) {
+        lines.push(`   - Est. range equity vs public ranges: ~${eq.equityPct}%`);
+      }
+      lines.push(`   - Coach reasoning: ${rev.explanation}`);
+    });
+    lines.push('');
+    lines.push('What do you think of each decision? Where did I play well, where did I make a mistake, and do you agree with the coach’s reasoning?');
+  }
+
+  return lines.join('\n');
+}

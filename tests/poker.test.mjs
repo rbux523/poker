@@ -40,7 +40,7 @@ import {
   clearActiveGame
 } from '../js/storage.js';
 import { FOCUSED_DRILLS, buildCuratedScenario, gradeDrillAction, generatePreflopDrillScenario, generatePostflopDrillScenario } from '../js/trainers.js';
-import { breakdownChips } from '../js/ui.js';
+import { breakdownChips, buildAiHandSummary } from '../js/ui.js';
 
 function make6Players(stacks = [200, 200, 200, 200, 200, 200]) {
   const opps = TABLE_PRESETS.casual_home.opponents();
@@ -572,4 +572,31 @@ test('Active mid-hand game state persists and resumes cleanly through LocalStora
   const cleared = clearActiveGame(reloaded, mockStorage);
   assert.equal(cleared.activeGame, null);
   assert.equal(loadPersistedState(mockStorage).activeGame, null);
+});
+
+test('AI hand summary never leaks opponent hole cards mid-hand and includes decisions/coach notes after completion', () => {
+  const table = createTableState({ players: make6Players(), smallBlind: 1, bigBlind: 2, buttonSeat: 3 });
+  let st = startNewHand(table, { rng: createSeededRng(88) });
+  // Mid-hand: Hero is UTG (seat 0), opponents have secret hole cards
+  const opp1CardLabel = st.players[1].holeCards[0].label;
+  const opp1Card2Label = st.players[1].holeCards[1].label;
+  const liveSummary = buildAiHandSummary(st, { reviews: [], actionLog: [] });
+  assert.ok(liveSummary.includes('Hand #1'));
+  assert.ok(!liveSummary.includes('Revealed hands'));
+  assert.ok(!liveSummary.includes(`${opp1CardLabel} ${opp1Card2Label}`));
+
+  // Complete the hand (Hero folds UTG, fast-forward remaining bots)
+  st = applyAction(st, { type: 'fold' });
+  const rng = createSeededRng(89);
+  while (!st.handComplete) {
+    const actor = st.players[st.actorSeat];
+    const legal = getLegalActions(st, actor.seat);
+    const view = getPublicTableView(st, actor.seat);
+    st = applyAction(st, chooseOpponentAction(view, actor.holeCards, legal, actor.profile, rng));
+  }
+  const rev = evaluateDecision(st.decisionSnapshots[0]);
+  const doneSummary = buildAiHandSummary(st, { reviews: [rev], actionLog: [] });
+  assert.ok(doneSummary.includes('Result & Showdown'));
+  assert.ok(doneSummary.includes("My Decisions & App Coach's Review"));
+  assert.ok(doneSummary.includes('Coach reasoning:'));
 });

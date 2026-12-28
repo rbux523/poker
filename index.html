@@ -147,6 +147,17 @@
             <div class="review-showdown-strip" id="review-showdown-strip"></div>
             <div class="review-decisions" id="review-decisions"></div>
 
+            <div class="ai-export-box" id="review-ai-export">
+              <div class="ai-export-header">
+                <div>
+                  <span class="eyebrow">Discuss With Your AI Chatbot</span>
+                  <h3>Copy Hand &amp; Decisions Summary</h3>
+                </div>
+                <button type="button" class="btn btn-secondary ai-copy-btn" id="btn-copy-ai-review">Copy for AI Chat</button>
+              </div>
+              <textarea id="review-ai-text" class="ai-export-textarea" readonly rows="8" aria-label="AI hand summary prompt"></textarea>
+            </div>
+
             <div class="review-footer">
               <p class="heuristic-disclaimer">
                 <strong>Heuristic Training Engine:</strong> Recommendations are tailored for casual, loose-passive 6-handed home games using only information visible when you acted. They are educational guidelines, not solver-proven GTO solutions.
@@ -155,6 +166,18 @@
             </div>
           </div>
         </section>
+
+        <!-- Bottom Collapsible AI Hand Summary (Always handy at bottom of table view) -->
+        <details class="ai-bottom-panel" id="table-ai-panel">
+          <summary class="ai-bottom-summary">
+            <span>AI Hand Summary — Copy situation &amp; decisions to discuss with a chatbot</span>
+            <button type="button" class="icon-btn accent small" id="btn-copy-ai-table">Copy for AI</button>
+          </summary>
+          <div class="ai-bottom-body">
+            <p class="ai-bottom-hint" id="table-ai-hint">During a live hand this only includes your cards and public action (no hidden opponent cards). After the hand finishes, it automatically includes showdown cards and the coach’s notes.</p>
+            <textarea id="table-ai-text" class="ai-export-textarea" readonly rows="9" aria-label="Live or completed hand summary for AI"></textarea>
+          </div>
+        </details>
       </section>
 
       <!-- VIEW 2: STARTING-HAND TRAINER -->
