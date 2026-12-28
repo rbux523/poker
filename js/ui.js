@@ -337,6 +337,10 @@ export function renderDecisionCardHtml(review, { showActualEquityNote = null } =
     mathChips.push(`<span class="math-chip">Draw Outs: <strong>${review.stats.outs}${dirtyTxt}</strong></span>`);
     mathChips.push(`<span class="math-chip">Next Card: <strong>${review.stats.nextCardProbPct}%</strong>${review.street === 'flop' ? ` · By River: <strong>${review.stats.byRiverProbPct}%</strong> (Rule of 4 ≈ ${review.stats.ruleOf4Or2Pct}%)` : ` (Rule of 2 ≈ ${review.stats.ruleOf4Or2Pct}%)`}</span>`);
   }
+  if (review.sizingFeedback) {
+    const sf = review.sizingFeedback;
+    mathChips.push(`<span class="math-chip">Effective Wager: <strong>${formatMoney(sf.effectiveAmount)}</strong> (${sf.effectivePctOfPot}% pot)</span>`);
+  }
   if (review.stats?.rangeEquity) {
     const eq = review.stats.rangeEquity;
     const eqTitle = eq.methodology || 'Approximate Monte Carlo equity against plausible opponent ranges from public info only';
@@ -351,6 +355,10 @@ export function renderDecisionCardHtml(review, { showActualEquityNote = null } =
   const marginalHtml = review.marginalLabels?.length
     ? `<div class="compare-box"><div class="label">Marginal Options</div><div class="val" style="color:#ffd479;">${escapeHtml(review.marginalLabels.join(', '))}</div></div>`
     : '';
+  const sizingBoxHtml =
+    review.sizingFeedback && review.sizingFeedback.verdict !== 'info'
+      ? `<div class="compare-box"><div class="label">Bet Sizing</div><div class="val" style="color:${review.sizingFeedback.verdict === 'good' ? 'var(--good)' : '#ffd479'};">${escapeHtml(review.sizingFeedback.label)} (${review.sizingFeedback.effectivePctOfPot}% pot)</div></div>`
+      : '';
 
   const allCautions = [
     ...(review.stats?.dirtyOutNotes || []),
@@ -399,6 +407,7 @@ export function renderDecisionCardHtml(review, { showActualEquityNote = null } =
         </div>
         ${altHtml}
         ${marginalHtml}
+        ${sizingBoxHtml}
       </div>
 
       <div class="principle-callout">
@@ -896,6 +905,9 @@ export function buildAiHandSummary(state, {
       lines.push(`${idx + 1}. **${rev.street.toUpperCase()} (${rev.heroPosition})** — Board: ${boardTxt} | Pot: ${formatMoney(rev.pot)} | To Call: ${formatMoney(rev.toCall)}`);
       lines.push(`   - My decision: **${rev.chosenLabel}**`);
       lines.push(`   - App coach assessment: **${rev.assessmentMeta?.label || rev.assessment}** (Preferred: ${rev.recommendedLabel}${rev.acceptableLabels?.length ? `; Good alternatives: ${rev.acceptableLabels.join(', ')}` : ''}${rev.marginalLabels?.length ? `; Marginal: ${rev.marginalLabels.join(', ')}` : ''})`);
+      if (rev.sizingFeedback) {
+        lines.push(`   - Bet sizing check: **${rev.sizingFeedback.label}** — effective wager ${formatMoney(rev.sizingFeedback.effectiveAmount)} (${rev.sizingFeedback.effectivePctOfPot}% pot${rev.sizingFeedback.nominalAmount > rev.sizingFeedback.effectiveAmount ? `, nominal ${formatMoney(rev.sizingFeedback.nominalAmount)}` : ''})`);
+      }
       if (rev.madeHand) lines.push(`   - Hand / Draws: ${rev.madeHand}${rev.draws?.length ? ` + ${rev.draws.join(', ')}` : ''}`);
       const betPctTxt = rev.stats?.originalBetPct > 0 && rev.street !== 'preflop'
         ? `Original bet ${rev.stats.originalBetPct}% of prior pot (${formatMoney(rev.stats.potBeforeOriginalBet)}) | `

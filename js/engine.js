@@ -325,12 +325,19 @@ export function captureDecisionSnapshot(state, seat, chosenAction) {
 
   const activePlayers = state.players.filter((p) => !p.sittingOut && !p.folded);
   const activeOpponents = activePlayers.filter((p) => p.seat !== seat);
-  const effectiveStack = activeOpponents.length > 0
-    ? Math.min(
-        hero.stack + hero.currentBet,
-        Math.max(...activeOpponents.map((o) => o.stack + o.currentBet))
-      )
+  const maxOpponentTotalRemaining = activeOpponents.length > 0
+    ? Math.max(...activeOpponents.map((o) => o.stack + o.currentBet))
     : hero.stack + hero.currentBet;
+  const effectiveStack = activeOpponents.length > 0
+    ? Math.min(hero.stack + hero.currentBet, maxOpponentTotalRemaining)
+    : hero.stack + hero.currentBet;
+
+  // Effective contestable wager when Hero bets/raises/shoves (never count uncallable excess above max opponent stack!)
+  const isHeroAggChoice = ['bet', 'raise', 'reraise', 'allin_bet', 'allin_raise'].includes(chosenAction?.type);
+  const nominalWagerTo = isHeroAggChoice ? (chosenAction.toAmount || 0) : 0;
+  const nominalWagerAmount = isHeroAggChoice ? (chosenAction.amount || 0) : 0;
+  const effectiveWagerTo = isHeroAggChoice ? Math.min(nominalWagerTo, maxOpponentTotalRemaining) : 0;
+  const effectiveWagerAmount = isHeroAggChoice ? Math.max(0, effectiveWagerTo - hero.currentBet) : 0;
 
   const preflopActions = state.actions.filter((a) => a.street === 'preflop');
   const streetActions = state.actions.filter((a) => a.street === state.street);
@@ -476,6 +483,11 @@ export function captureDecisionSnapshot(state, seat, chosenAction) {
     bigBlind: state.bigBlind,
     smallBlind: state.smallBlind,
     effectiveStack,
+    maxOpponentTotalRemaining,
+    nominalWagerAmount,
+    nominalWagerTo,
+    effectiveWagerAmount,
+    effectiveWagerTo,
     spr: state.pot > 0 ? Number((Math.min(hero.stack, effectiveStack) / state.pot).toFixed(2)) : 0,
     playersInHandCount,
     activeOpponentCount: activeOpponents.length,

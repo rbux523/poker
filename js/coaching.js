@@ -509,14 +509,35 @@ export function recommendPreflopStrategy(snapshot, { rangeEquity = null } = {}) 
     const limperIsUltraLoose = table.limperAvgVpip >= 0.55 || table.limperAvgLimp >= 0.45;
     const isoStrong =
       hand.isSolidPlayable ||
-      (isLate && hand.isMediumPlayable) ||
+      (isLate && hand.isMediumPlayable && !hand.isSmallPair) ||
       (limperIsUltraLoose && !isEarly && (hand.notation === 'ATo' || hand.notation === 'KJo' || hand.notation === 'A9s' || hand.notation === 'A8s'));
 
     const isoClose =
-      (isMiddle && (hand.notation === 'ATo' || hand.notation === 'KJo' || hand.notation === 'QJo' || hand.notation === '66' || hand.notation === '55')) ||
-      (isLate && (hand.isBorderlineOffsuitBroadway || hand.isSuitedConnector || hand.isSmallPair || hand.notation === 'A9o'));
+      (isMiddle && (hand.notation === 'ATo' || hand.notation === 'KJo' || hand.notation === 'QJo')) ||
+      (isLate && (hand.isBorderlineOffsuitBroadway || hand.isSuitedConnector || hand.notation === 'A9o'));
 
-    if (isoStrong && !(isMiddle && hand.isMarginalBroadway && table.behindCount >= 3 && table.lowFoldEquity)) {
+    // Small pocket pairs (22–66) facing 1 limper: overlimping in late position against passive opponents
+    // only risks 1 BB for 25x+ implied odds — accept overlimping cleanly!
+    if (hand.isSmallPair) {
+      sources = ['set_mining_pokernews', 'multi_limpers_upswing', 'reddit_live_limping'];
+      if (isLate && effBB >= 25 && (table.lowSqueezeRisk || table.behindPfr <= 0.14)) {
+        primary = hand.notation === '66' && !table.lowFoldEquity ? 'raise' : 'call';
+        acceptable = primary === 'call' ? ['raise', 'fold'] : ['call', 'fold'];
+        principle = 'Overlimp small pocket pairs selectively in late position against passive opponents';
+        explanation = `With ${hand.notation} on the ${pos} and ~${Math.round(effBB)} BB effective stacks (${Math.round(effBB)}× the 1 BB limp, well above the 15–20× set-mining heuristic) against a passive limper and low squeeze risk behind, overlimping is a reasonable, low-cost way to set-mine (~11.8% to flop a set) and win a big pot when you hit. Isolating (~${recommendedSizeBB} BB) or folding conservatively are also reasonable alternatives.`;
+      } else if (isMiddle && effBB >= 30 && table.behindPfr <= 0.10) {
+        primary = 'call';
+        acceptable = ['fold', 'raise'];
+        closeSpot = true;
+        principle = 'Small pocket pairs can selectively overlimp when stacks are deep and squeeze risk is low';
+        explanation = `With ${hand.notation} from ${pos} (~${Math.round(effBB)} BB effective) and passive players behind (${Math.round(table.behindPfr * 100)}% avg PFR), overlimping cheaply to set-mine is reasonable, while folding conservatively to avoid multiway squeeze risk is also defensible.`;
+      } else {
+        primary = 'fold';
+        acceptable = effBB >= 40 ? ['call'] : [];
+        principle = 'Small pocket pairs need favorable stacks, position, and low squeeze risk';
+        explanation = `With ${hand.notation} from ${pos} (${Math.round(effBB)} BB effective, ${table.behindCount} players left to act), set-mining conditions are less favorable. Folding avoids getting squeezed out preflop${acceptable.includes('call') ? ', though overlimping is a reasonable alternative if players behind rarely raise' : ''}.`;
+      }
+    } else if (isoStrong && !(isMiddle && hand.isMarginalBroadway && table.behindCount >= 3 && table.lowFoldEquity)) {
       primary = 'raise';
       if (isMiddle && (hand.notation === 'ATo' || hand.notation === 'KJo')) {
         acceptable = ['fold'];
@@ -531,18 +552,17 @@ export function recommendPreflopStrategy(snapshot, { rangeEquity = null } = {}) 
       closeSpot = true;
       principle = 'Balance dominating a wide limper against multiway risk from loose players behind';
       explanation = `Against an opponent limping ~${Math.round(table.limperAvgVpip * 100)}% of hands, ${hand.notation} dominates many of their holdings—so raising (~${recommendedSizeBB} BB) is a reasonable play. However, with ${table.behindCount} loose player${table.behindCount === 1 ? '' : 's'} still left to act behind you who rarely fold, folding is also a reasonable conservative choice to avoid bloated multiway pots. Limping behind from ${pos} is generally less desirable because it gives up initiative while players remain behind.`;
-    } else if (hand.isSmallPair || (hand.isSuitedConnector && isLate)) {
-      if (isLate && effBB >= 60 && table.lowSqueezeRisk) {
+    } else if (hand.isSuitedConnector && isLate) {
+      if (effBB >= 50 && table.lowSqueezeRisk) {
         primary = 'call';
         acceptable = ['raise', 'fold'];
-        principle = 'Selective overlimping with speculative hands in position';
-        explanation = `With ${hand.notation} on the ${pos} and deep stacks (${Math.round(effBB)} BB) against a passive limper, limping behind is defensible to chase a disguised set, straight, or flush cheaply. Raising to isolate or folding are also reasonable depending on how sticky the limper is.`;
+        principle = 'Selective overlimping with suited connectors in position';
+        explanation = `With ${hand.notation} on the ${pos} and deep stacks (${Math.round(effBB)} BB) against a passive limper, limping behind is defensible to chase a disguised straight or flush cheaply. Raising to isolate or folding are also reasonable depending on how sticky the limper is.`;
         sources = ['multi_limpers_upswing', 'reddit_limp_sc', 'reddit_critique_sc'];
       } else {
         primary = 'fold';
-        acceptable = hand.isSmallPair && effBB >= 70 ? ['call'] : [];
-        principle = 'Speculative hands need position and low raise risk';
-        explanation = `${hand.notation} struggles when you are out of position or have ${table.behindCount} players left to act behind you. Folding keeps you out of tricky multiway spots${hand.isSmallPair ? ', though overlimping deep is a reasonable alternative if players behind rarely raise' : ''}.`;
+        principle = 'Suited connectors need deep stacks, position, and low raise risk';
+        explanation = `${hand.notation} needs deep stacks and low squeeze risk to justify playing against a limper. Folding keeps you out of tricky multiway spots.`;
       }
     } else {
       primary = 'fold';
@@ -566,25 +586,36 @@ export function recommendPreflopStrategy(snapshot, { rangeEquity = null } = {}) 
       (!isEarly && (hand.notation === 'AJs' || hand.notation === 'AJo' || hand.notation === 'KQo' || hand.notation === 'KJs' || hand.notation === '88')) ||
       (isLate && (hand.notation === 'ATs' || hand.notation === 'QJs' || hand.notation === 'KTs' || hand.notation === '77'));
 
-    const goodOverlimp =
-      (hand.isSmallPair || hand.isSuitedAce || hand.isSuitedConnector || (hand.isSuitedOneGapper && isLate)) &&
-      effBB >= 50 &&
-      (isLate || (isMiddle && hand.isSmallPair && table.lowSqueezeRisk));
+    const smallPairGoodOverlimp =
+      hand.isSmallPair &&
+      effBB >= 25 &&
+      (isLate || (isMiddle && table.behindPfr <= 0.12));
+
+    const otherGoodOverlimp =
+      (hand.isSuitedAce || hand.isSuitedConnector || (hand.isSuitedOneGapper && isLate)) &&
+      effBB >= 45 &&
+      isLate;
 
     if (valueIso) {
       primary = 'raise';
+      if (isLate && hand.notation === '77' && effBB >= 25) {
+        acceptable = ['call'];
+      }
       principle = 'Raise strong hands for value against multiple limpers — and size up appropriately';
-      explanation = `With ${limpers} limpers already in, ${hand.notation} is a clear value raise (around ${recommendedSizeBB} BB). Against multiple loose-passive players, fold equity is low, so you raise with a strong linear range for value rather than isolating light.`;
-    } else if (goodOverlimp) {
+      explanation = `With ${limpers} limpers already in, ${hand.notation} is a clear value raise (around ${recommendedSizeBB} BB). Against multiple loose-passive players, fold equity is low, so you raise with a strong linear range for value rather than isolating light.${acceptable.includes('call') ? ' Overlimping 77 in position to set-mine cheaply is also a reasonable lower-variance alternative.' : ''}`;
+    } else if (smallPairGoodOverlimp || otherGoodOverlimp) {
       primary = 'call';
       acceptable = ['fold'];
       if (hand.isSuitedAce && isLate && limpers === 2) acceptable.push('raise');
-      principle = 'Overlimp speculative hands only with position, deep stacks, and low raise risk';
+      if (hand.isSmallPair && isLate && effBB >= 35) acceptable.push('raise');
+      principle = hand.isSmallPair
+        ? 'Overlimp small pocket pairs selectively in late position against passive limpers'
+        : 'Overlimp speculative hands only with position, deep stacks, and low raise risk';
       const scDebate = hand.isLowSuitedConnector
         ? ' Note that strategy sources debate low suited connectors multiway: deep passive pots offer cheap implied odds, but you must beware reverse implied odds (making the lower end of a straight or a dominated flush) and be ready to fold when you miss.'
-        : ' Pocket pairs and suited Aces play well multiway because sets and nut flushes win big pots against loose callers.';
-      explanation = `Limping behind with ${hand.notation} from ${pos} after ${limpers} passive limpers is reasonable with deep stacks (~${Math.round(effBB)} BB) and low raise risk behind (${table.behindCount} player${table.behindCount === 1 ? '' : 's'} left to act).${scDebate}`;
-      sources = ['multi_limpers_upswing', 'reddit_limp_sc', 'reddit_critique_sc', 'reddit_live_limping'];
+        : ' Small pocket pairs (~11.8% to flop a set) and suited Aces play well multiway because sets and nut flushes extract substantial value from weaker made hands against loose callers.';
+      explanation = `Limping behind with ${hand.notation} from ${pos} after ${limpers} passive limpers is reasonable with ~${Math.round(effBB)} BB effective stacks (${Math.round(effBB)}× the 1 BB limp) and low raise risk behind (${table.behindCount} player${table.behindCount === 1 ? '' : 's'} left to act).${scDebate}`;
+      sources = ['set_mining_pokernews', 'multi_limpers_upswing', 'reddit_limp_sc', 'reddit_critique_sc', 'reddit_live_limping'];
     } else if (isLate && (hand.notation === 'ATo' || hand.notation === 'KJo' || hand.notation === 'QJo') && table.limperAvgVpip >= 0.55) {
       primary = 'call';
       acceptable = ['fold', 'raise'];
@@ -951,21 +982,31 @@ function evaluatePreflopDecision(snapshot, rangeEquity) {
   let assessment = 'good';
   const mistakeTags = [];
   let sizingNote = '';
+  let hasSizingIssue = false;
+  const wager = getEffectiveWager(snapshot);
 
-  // Evaluate raise sizing whenever Hero chose to raise (Section 9)
+  // Evaluate raise sizing whenever Hero chose to raise (Section 9), using EFFECTIVE contestable amount!
   if (chosen === 'raise' && snapshot.chosenAction?.toAmount) {
-    const heroBB = snapshot.chosenAction.toAmount / bb;
+    const effectiveTo = wager.effectiveWagerTo || snapshot.chosenAction.toAmount;
+    const heroBB = effectiveTo / bb;
+    const nominalNote = wager.hasUncallableExcess
+      ? ` (Effective raise was ${formatMoney(effectiveTo)} rather than the nominal ${formatMoney(wager.nominalWagerTo)} shove, since ${formatMoney(wager.uncallableExcess)} exceeded the largest opponent stack and could not be called.)`
+      : '';
     if (limpers >= 2 && heroBB <= 3.2) {
-      sizingNote = ` Sizing note: raising to only ${heroBB.toFixed(1)} BB (${formatMoney(snapshot.chosenAction.toAmount)}) over ${limpers} limpers gives everyone an attractive calling price and rarely isolates—when raising here, sizing larger (~${rec.recommendedSizeBB || Math.min(7, 3 + limpers)} BB) works better for value/isolation, otherwise calling or checking is often preferable.`;
+      hasSizingIssue = true;
+      sizingNote = ` Sizing note: raising to only ${heroBB.toFixed(1)} BB (${formatMoney(effectiveTo)}) over ${limpers} limpers gives everyone an attractive calling price and rarely isolates—when raising here, sizing larger (~${rec.recommendedSizeBB || Math.min(7, 3 + limpers)} BB) works better for value/isolation, otherwise calling or checking is often preferable.${nominalNote}`;
     } else if (rec.recommendedSizeBB && heroBB > Math.max(rec.recommendedSizeBB * 2.3, 10) && !rec.hand.isPremium) {
-      sizingNote = ` Sizing note: ${heroBB.toFixed(1)} BB (${formatMoney(snapshot.chosenAction.toAmount)}) is oversized for a non-premium hand, risking too many chips when called by stronger hands.`;
+      hasSizingIssue = true;
+      sizingNote = ` Sizing note: ${heroBB.toFixed(1)} BB (${formatMoney(effectiveTo)}) is oversized for a non-premium hand, risking too many chips when called by stronger hands.${nominalNote}`;
+    } else if (nominalNote) {
+      sizingNote = nominalNote;
     }
   }
 
   if (chosen === rec.primary) {
-    assessment = sizingNote ? 'reasonable' : 'good';
+    assessment = hasSizingIssue ? 'reasonable' : 'good';
   } else if (rec.acceptable.includes(chosen)) {
-    assessment = sizingNote ? 'marginal' : rec.closeSpot ? 'uncertain' : 'reasonable';
+    assessment = hasSizingIssue ? 'marginal' : rec.closeSpot ? 'uncertain' : 'reasonable';
   } else if (rec.marginalActions.includes(chosen)) {
     assessment = 'marginal';
   } else {
@@ -1003,7 +1044,7 @@ function evaluatePreflopDecision(snapshot, rangeEquity) {
     }
   }
 
-  const chosenLabel = formatChosenAction(snapshot.chosenAction);
+  const chosenLabel = formatChosenAction(snapshot.chosenAction, wager);
   const recLabel = formatRecommendedAction(rec.primary, rec.recommendedSizeBB, bb);
   const altLabels = rec.acceptable.map((a) => formatRecommendedAction(a, rec.recommendedSizeBB, bb));
   const marginalLabels = (rec.marginalActions || []).map((a) => formatRecommendedAction(a, rec.recommendedSizeBB, bb));
@@ -1453,22 +1494,25 @@ function evaluatePostflopDecision(snapshot, rangeEquity) {
     }
   }
 
-  // Grade Hero's actual chosen action
+  // Grade Hero's actual chosen action SEPARATELY from bet/raise sizing!
   const chosenRaw = snapshot.chosenAction?.type || 'fold';
   const chosen = normalizeActionGroup(chosenRaw);
+  const wager = getEffectiveWager(snapshot);
+  let actionAssessment = 'good';
   let assessment = 'good';
+  let sizingFeedback = null;
   const mistakeTags = [];
 
   if (chosen === primary) {
-    assessment = 'good';
+    actionAssessment = 'good';
   } else if (acceptable.includes(chosen)) {
-    assessment = closeSpot ? 'uncertain' : 'reasonable';
+    actionAssessment = closeSpot ? 'uncertain' : 'reasonable';
   } else if (marginalActions.includes(chosen)) {
-    assessment = 'marginal';
+    actionAssessment = 'marginal';
   } else {
     if (chosen === 'call' && primary === 'fold') {
       const isDrawSpot = !isRiver && drawInfo.totalOuts >= 4;
-      assessment =
+      actionAssessment =
         made.strengthTier === 'weak' || betPctOfPot >= 0.65 || callersOfBet >= 1 || facingRaisePostflop
           ? 'significant_mistake'
           : 'likely_mistake';
@@ -1476,37 +1520,110 @@ function evaluatePostflopDecision(snapshot, rangeEquity) {
       if (isDrawSpot) mistakeTags.push('draw_mistake');
       if (made.category === 1 && !made.boardPlays) mistakeTags.push('overvalued_pair');
     } else if (chosen === 'fold' && (primary === 'call' || primary === 'raise' || primary === 'bet' || primary === 'check')) {
-      assessment = primary === 'check' || effectiveStrength === 'monster' || effectiveStrength === 'strong'
+      actionAssessment = primary === 'check' || effectiveStrength === 'monster' || effectiveStrength === 'strong'
         ? 'significant_mistake'
         : 'likely_mistake';
       mistakeTags.push('incorrect_fold');
       if (!isRiver && drawInfo.cleanOuts >= 8) mistakeTags.push('draw_mistake');
     } else if (chosen === 'check' && primary === 'bet') {
-      assessment = effectiveStrength === 'monster' ? 'likely_mistake' : 'marginal';
+      actionAssessment = effectiveStrength === 'monster' ? 'likely_mistake' : 'marginal';
       mistakeTags.push('missed_value');
     } else if ((chosen === 'bet' || chosen === 'raise') && (primary === 'check' || primary === 'fold')) {
-      assessment = effectiveStrength === 'weak' && (table.isLoosePassiveTable || isMultiway)
+      actionAssessment = effectiveStrength === 'weak' && (table.isLoosePassiveTable || isMultiway)
         ? 'significant_mistake'
         : 'likely_mistake';
       mistakeTags.push('unnecessary_bluff');
     } else if (chosen === 'call' && primary === 'raise') {
-      assessment = 'marginal';
+      actionAssessment = 'marginal';
       mistakeTags.push('missed_value');
     } else if (chosen === 'raise' && primary === 'call') {
-      assessment = made.category <= 1 ? 'likely_mistake' : 'marginal';
+      actionAssessment = made.category <= 1 ? 'likely_mistake' : 'marginal';
       if (made.category <= 1) mistakeTags.push('overvalued_pair');
     } else {
-      assessment = 'likely_mistake';
+      actionAssessment = 'likely_mistake';
     }
   }
 
-  const chosenLabel = formatChosenAction(snapshot.chosenAction);
+  assessment = actionAssessment;
+
+  // Evaluate postflop bet/raise sizing independently using the EFFECTIVE contestable wager!
+  if ((chosen === 'bet' || chosen === 'raise') && wager.effectiveWagerAmount > 0 && snapshot.pot > 0) {
+    const isActionSound = actionAssessment === 'good' || actionAssessment === 'reasonable' || actionAssessment === 'uncertain';
+    const basePot = chosen === 'raise' ? snapshot.pot + ctx.effectiveToCall : snapshot.pot;
+    const effectiveSizeAmt = chosen === 'raise' ? wager.effectiveWagerTo : wager.effectiveWagerAmount;
+    const effectivePct = effectiveSizeAmt / Math.max(1, basePot);
+    const effectivePctRounded = Math.round(effectivePct * 100);
+    const targetFrac = recommendedSizeFraction || (chosen === 'raise' ? 0.75 : 0.6);
+    const targetPct = Math.round(targetFrac * 100);
+    const targetCents = Math.max(5, Math.round((snapshot.pot * targetFrac) / 5) * 5);
+
+    const gerund = chosen === 'raise' ? 'Raising' : 'Betting';
+    const effectiveCapNote = wager.hasUncallableExcess
+      ? ` (Note: although the nominal shove was ${formatMoney(wager.nominalWagerTo)}, only ${formatMoney(effectiveSizeAmt)} could actually be contested against the remaining opponent stack; the extra ${formatMoney(wager.uncallableExcess)} could not be called.)`
+      : '';
+
+    if (isActionSound) {
+      if (effectivePct > 2.2) {
+        sizingFeedback = {
+          verdict: 'severely_oversized',
+          label: 'Oversized Bet',
+          effectiveAmount: effectiveSizeAmt,
+          nominalAmount: wager.nominalWagerTo,
+          effectivePctOfPot: effectivePctRounded,
+          note: `${gerund} for value is the right action, but sizing ${formatMoney(effectiveSizeAmt)} (${effectivePctRounded}% of the ${formatMoney(basePot)} pot) is heavily oversized.${effectiveCapNote} Even against loose opponents, an oversized shove risks folding out weaker pairs and draws that would happily call a ~${targetPct}% pot value bet (~${formatMoney(targetCents)}).`
+        };
+        if (assessment === 'good') assessment = effectivePct > 2.8 ? 'marginal' : 'reasonable';
+      } else if (effectivePct > 1.45) {
+        sizingFeedback = {
+          verdict: 'oversized',
+          label: 'Slightly Oversized',
+          effectiveAmount: effectiveSizeAmt,
+          nominalAmount: wager.nominalWagerTo,
+          effectivePctOfPot: effectivePctRounded,
+          note: `${gerund} for value is the right action, though ${formatMoney(effectiveSizeAmt)} (${effectivePctRounded}% pot) is on the large side.${effectiveCapNote} Sizing closer to ~${targetPct}%–100% pot (~${formatMoney(targetCents)}) generally gets called by a wider range of weaker hands.`
+        };
+        if (assessment === 'good') assessment = 'reasonable';
+      } else if (effectivePct < 0.22 && (effectiveStrength === 'monster' || effectiveStrength === 'strong') && wager.maxOpponentRemaining > targetCents) {
+        sizingFeedback = {
+          verdict: 'undersized',
+          label: 'Undersized Value Bet',
+          effectiveAmount: effectiveSizeAmt,
+          nominalAmount: wager.nominalWagerTo,
+          effectivePctOfPot: effectivePctRounded,
+          note: `${gerund} for value is right, but ${formatMoney(effectiveSizeAmt)} (${effectivePctRounded}% pot) leaves value on the table against loose callers—sizing closer to ~${targetPct}% pot (~${formatMoney(targetCents)}) builds a bigger pot.`
+        };
+        if (assessment === 'good') assessment = 'reasonable';
+      } else {
+        sizingFeedback = {
+          verdict: 'good',
+          label: 'Solid Sizing',
+          effectiveAmount: effectiveSizeAmt,
+          nominalAmount: wager.nominalWagerTo,
+          effectivePctOfPot: effectivePctRounded,
+          note: `Effective ${chosen} size of ${formatMoney(effectiveSizeAmt)} (${effectivePctRounded}% pot) fits this spot well.${effectiveCapNote}`
+        };
+      }
+    } else if (wager.hasUncallableExcess) {
+      sizingFeedback = {
+        verdict: 'info',
+        label: 'Effective Wager',
+        effectiveAmount: effectiveSizeAmt,
+        nominalAmount: wager.nominalWagerTo,
+        effectivePctOfPot: effectivePctRounded,
+        note: `Effective contestable wager was ${formatMoney(effectiveSizeAmt)} (${effectivePctRounded}% pot), not the nominal ${formatMoney(wager.nominalWagerTo)} shove.${effectiveCapNote}`
+      };
+    }
+  }
+
+  const chosenLabel = formatChosenAction(snapshot.chosenAction, wager);
   const recLabel = formatPostflopRec(primary, recommendedSizeFraction, snapshot.pot);
   const altLabels = acceptable.map((a) => formatPostflopRec(a, recommendedSizeFraction, snapshot.pot));
 
   let tail = '';
-  if (assessment === 'good') {
-    tail = `Your ${chosenLabel.toLowerCase()} is the preferred line here.`;
+  if (sizingFeedback && (sizingFeedback.verdict === 'severely_oversized' || sizingFeedback.verdict === 'oversized' || sizingFeedback.verdict === 'undersized')) {
+    tail = sizingFeedback.note;
+  } else if (assessment === 'good') {
+    tail = `Your ${chosenLabel.toLowerCase()} is the preferred line here.${sizingFeedback && wager.hasUncallableExcess ? ` ${sizingFeedback.note}` : ''}`;
   } else if (assessment === 'reasonable' || assessment === 'uncertain') {
     tail = `Your ${chosenLabel.toLowerCase()} is a good alternative alongside ${recLabel.toLowerCase()}.`;
   } else if (assessment === 'marginal') {
@@ -1539,6 +1656,8 @@ function evaluatePostflopDecision(snapshot, rangeEquity) {
     acceptableLabels: altLabels,
     marginalActions,
     marginalLabels: (marginalActions || []).map((a) => formatPostflopRec(a, recommendedSizeFraction, snapshot.pot)),
+    actionAssessment,
+    sizingFeedback,
     assessment,
     assessmentMeta: ASSESSMENT_META[assessment],
     mistakeTags,
@@ -1578,18 +1697,70 @@ function normalizeActionGroup(type) {
   return type;
 }
 
-function formatChosenAction(action) {
+function getEffectiveWager(snapshot) {
+  const act = snapshot.chosenAction;
+  const isAgg = Boolean(act && ['bet', 'raise', 'reraise', 'allin_bet', 'allin_raise'].includes(act.type));
+  if (!isAgg) {
+    return {
+      nominalWagerTo: 0,
+      nominalWagerAmount: 0,
+      effectiveWagerTo: 0,
+      effectiveWagerAmount: 0,
+      maxOpponentRemaining: snapshot.maxOpponentTotalRemaining || snapshot.effectiveStack || 0,
+      uncallableExcess: 0,
+      hasUncallableExcess: false
+    };
+  }
+  const oppMax =
+    snapshot.maxOpponentTotalRemaining !== undefined
+      ? snapshot.maxOpponentTotalRemaining
+      : (snapshot.opponentsInHand?.length
+          ? Math.max(...snapshot.opponentsInHand.map((o) => (o.stack ?? 0) + (o.currentBet ?? 0)))
+          : (snapshot.effectiveStack || act.toAmount || 0));
+  const nominalWagerTo = snapshot.nominalWagerTo || act.toAmount || act.amount || 0;
+  const nominalWagerAmount = snapshot.nominalWagerAmount || act.amount || act.toAmount || 0;
+  const heroCurr = snapshot.heroCurrentBet || 0;
+  const effectiveWagerTo =
+    snapshot.effectiveWagerTo > 0
+      ? snapshot.effectiveWagerTo
+      : oppMax > 0
+        ? Math.min(nominalWagerTo, oppMax)
+        : nominalWagerTo;
+  const effectiveWagerAmount =
+    snapshot.effectiveWagerAmount > 0
+      ? snapshot.effectiveWagerAmount
+      : Math.max(0, effectiveWagerTo - heroCurr);
+  const uncallableExcess = Math.max(0, nominalWagerTo - effectiveWagerTo);
+  return {
+    nominalWagerTo,
+    nominalWagerAmount,
+    effectiveWagerTo,
+    effectiveWagerAmount,
+    maxOpponentRemaining: oppMax,
+    uncallableExcess,
+    hasUncallableExcess: uncallableExcess > 0
+  };
+}
+
+function formatChosenAction(action, wager = null) {
   if (!action) return 'Fold';
+  const effSuffix =
+    wager && wager.hasUncallableExcess
+      ? ` (${formatMoney(wager.effectiveWagerTo)} effective)`
+      : '';
   switch (action.type) {
     case 'fold': return 'Fold';
     case 'check': return 'Check';
     case 'limp': return `Limp (${formatMoney(action.amount)})`;
     case 'call': return `Call (${formatMoney(action.amount)})`;
-    case 'bet': return `Bet ${formatMoney(action.toAmount)}`;
-    case 'raise': return `Raise to ${formatMoney(action.toAmount)}`;
-    case 'reraise': return `Reraise to ${formatMoney(action.toAmount)}`;
+    case 'bet': return `Bet ${formatMoney(action.toAmount)}${effSuffix}`;
+    case 'raise': return `Raise to ${formatMoney(action.toAmount)}${effSuffix}`;
+    case 'reraise': return `Reraise to ${formatMoney(action.toAmount)}${effSuffix}`;
     case 'allin_bet':
-    case 'allin_raise': return `All-In (${formatMoney(action.toAmount)})`;
+    case 'allin_raise':
+      return wager && wager.hasUncallableExcess
+        ? `All-In (${formatMoney(wager.effectiveWagerTo)} effective / ${formatMoney(action.toAmount)} nominal)`
+        : `All-In (${formatMoney(action.toAmount)})`;
     default: return action.type;
   }
 }

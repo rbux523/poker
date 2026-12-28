@@ -1610,3 +1610,133 @@ test('Generic conservative fold rules cannot override profitable action-closing 
   assert.equal(revSide.stats.potOdds.requiredEquityPct, 7.7); // 100 / 1300 = 7.69%
   assert.equal(revSide.stats.rangeEquity.sidePotWeighted, true);
 });
+
+test('Small pocket pairs (22–66) in late position accept overlimping against 1 or multiple passive limpers', () => {
+  const opps = TABLE_PRESETS.casual_home.opponents();
+  for (const cards of ['2s 2d', '4h 4c', '5s 5h', '6d 6c']) {
+    // Facing 1 passive limper on BTN with 46 BB ($4.60) effective stacks
+    const rev1 = evaluateDecision({
+      decisionIndex: 0,
+      street: 'preflop',
+      heroPosition: 'BTN',
+      heroCards: parseCards(cards),
+      board: [],
+      pot: 25,
+      toCall: 10,
+      currentBet: 10,
+      heroStack: 1895,
+      bigBlind: 10,
+      smallBlind: 5,
+      effectiveStack: 460, // 46 BB effective (46x the 1 BB limp!)
+      limpersBefore: 1,
+      raisesBefore: 0,
+      opponentsInHand: opps,
+      playersLeftToAct: opps.slice(0, 2),
+      streetActions: [{ street: 'preflop', seat: 1, name: 'Marcus', type: 'limp', amount: 10, toAmount: 10 }],
+      legalActions: { canFold: true, canCall: true, canRaise: true },
+      chosenAction: { type: 'limp', amount: 10, toAmount: 10 }
+    });
+    assert.ok(['good', 'reasonable'].includes(rev1.assessment), `Overlimping ${cards} on BTN vs 1 limper should be accepted, got ${rev1.assessment}`);
+
+    // Facing 2 passive limpers on CO with 46 BB effective stacks
+    const rev2 = evaluateDecision({
+      decisionIndex: 0,
+      street: 'preflop',
+      heroPosition: 'CO',
+      heroCards: parseCards(cards),
+      board: [],
+      pot: 35,
+      toCall: 10,
+      currentBet: 10,
+      heroStack: 1895,
+      bigBlind: 10,
+      smallBlind: 5,
+      effectiveStack: 460,
+      limpersBefore: 2,
+      raisesBefore: 0,
+      opponentsInHand: opps,
+      playersLeftToAct: opps.slice(0, 3),
+      streetActions: [
+        { street: 'preflop', seat: 1, name: 'Marcus', type: 'limp', amount: 10, toAmount: 10 },
+        { street: 'preflop', seat: 2, name: 'Devon', type: 'limp', amount: 10, toAmount: 10 }
+      ],
+      legalActions: { canFold: true, canCall: true, canRaise: true },
+      chosenAction: { type: 'limp', amount: 10, toAmount: 10 }
+    });
+    assert.equal(rev2.assessment, 'good', `Overlimping ${cards} on CO vs 2 limpers (46 BB effective) should be Preferred`);
+  }
+});
+
+test('Postflop bet sizing is evaluated separately from betting action and uses effective contestable all-in ($4.60 vs $18.95)', () => {
+  // Real engine hand: Hero (seat 0, BTN) starts with $18.95 (1895), Opponent (seat 2, BB) has $4.70 (470)
+  const players = make6Players([1895, 1000, 470, 1000, 1000, 1000]);
+  const table = createTableState({ players, smallBlind: 5, bigBlind: 10, startingStack: 1000, buttonSeat: 0 });
+  let st = startNewHand(table, { rng: createSeededRng(909) });
+
+  // UTG, HJ, CO fold; BTN (Hero) limps $0.10, SB folds, BB checks -> Flop pot = $0.25 (25), BB has $4.60 (460) left!
+  st = applyAction(st, { type: 'fold' });
+  st = applyAction(st, { type: 'fold' });
+  st = applyAction(st, { type: 'fold' });
+  st = applyAction(st, { type: 'call' }); // BTN limps 10 (1885 left)
+  st = applyAction(st, { type: 'fold' }); // SB folds (5 dead)
+  st = applyAction(st, { type: 'check' }); // BB checks (460 left)
+  assert.equal(st.street, 'flop');
+  assert.equal(st.pot, 25);
+  assert.equal(st.players[2].stack, 460);
+
+  // BB checks flop, Hero shoves nominal all-in ($18.85) when only $4.60 can be contested!
+  st = applyAction(st, { type: 'check' });
+  st = applyAction(st, { type: 'allin' });
+
+  const flopSnap = st.decisionSnapshots.find((s) => s.street === 'flop');
+  assert.equal(flopSnap.nominalWagerTo, 1885);
+  assert.equal(flopSnap.effectiveWagerTo, 460, 'Effective contestable wager must be capped at opponent stack ($4.60)');
+  assert.equal(flopSnap.effectiveWagerAmount, 460);
+
+  // Give Hero a flopped Set on a dry board into an $0.80 pot to test oversized effective $4.60 shove vs $18.95 nominal
+  const setOverbetSnap = {
+    ...flopSnap,
+    heroCards: parseCards('3s 3d'),
+    board: parseCards('Kc 9d 3h'),
+    pot: 80,
+    nominalWagerTo: 1895,
+    nominalWagerAmount: 1895,
+    effectiveWagerTo: 460,
+    effectiveWagerAmount: 460,
+    maxOpponentTotalRemaining: 460,
+    chosenAction: { type: 'allin_bet', amount: 1895, toAmount: 1895 }
+  };
+  const overbetRev = evaluateDecision(setOverbetSnap);
+  assert.equal(overbetRev.actionAssessment, 'good', 'Value betting a set is the right action');
+  assert.equal(overbetRev.sizingFeedback.verdict, 'severely_oversized');
+  assert.equal(overbetRev.sizingFeedback.effectiveAmount, 460);
+  assert.equal(overbetRev.sizingFeedback.nominalAmount, 1895);
+  assert.equal(overbetRev.sizingFeedback.effectivePctOfPot, 575); // $4.60 / $0.80 = 575% (NOT $18.95 / $0.80 = 2369%!)
+  assert.ok(overbetRev.chosenLabel.includes('$4.60 effective'));
+  assert.ok(overbetRev.explanation.includes('$4.60'));
+  assert.notEqual(overbetRev.assessment, 'good', 'Heavily oversized bet should be flagged separately from the correct bet action');
+
+  // Same $18.95 nominal shove when opponent only has $0.70 left into an $0.80 pot (88% pot effective!) -> Solid Sizing & Good!
+  const shallowAllInRev = evaluateDecision({
+    ...setOverbetSnap,
+    effectiveWagerTo: 70,
+    effectiveWagerAmount: 70,
+    maxOpponentTotalRemaining: 70
+  });
+  assert.equal(shallowAllInRev.sizingFeedback.verdict, 'good');
+  assert.equal(shallowAllInRev.sizingFeedback.effectivePctOfPot, 88);
+  assert.equal(shallowAllInRev.assessment, 'good', 'Nominal $18.95 shove that is only $0.70 effective (88% pot) must NOT be penalized as oversized');
+
+  // Normal well-sized 63% pot value bet ($0.50 into $0.80) -> Good action + Solid Sizing
+  const normalBetRev = evaluateDecision({
+    ...setOverbetSnap,
+    nominalWagerTo: 50,
+    nominalWagerAmount: 50,
+    effectiveWagerTo: 50,
+    effectiveWagerAmount: 50,
+    chosenAction: { type: 'bet', amount: 50, toAmount: 50 }
+  });
+  assert.equal(normalBetRev.actionAssessment, 'good');
+  assert.equal(normalBetRev.sizingFeedback.verdict, 'good');
+  assert.equal(normalBetRev.assessment, 'good');
+});
