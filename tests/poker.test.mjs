@@ -1297,3 +1297,79 @@ test('Section 16: Monte Carlo range equity exposes transparent methodology and p
   assert.ok(/public/i.test(res.methodology));
   assert.ok(/never using hidden opponent cards/i.test(res.methodology));
 });
+
+test('KTo positional matrix (UTG fold, HJ usually fold, BTN raise, SB 4 limpers complete, BB 4 limpers check) & river medium-hand no-draws check', () => {
+  const opps = TABLE_PRESETS.casual_home.opponents();
+  const kto = parseCards('Kh Td');
+
+  const utgRev = evaluateDecision({
+    decisionIndex: 0, street: 'preflop', heroPosition: 'UTG', heroCards: kto, board: [],
+    pot: 15, toCall: 10, currentBet: 10, bigBlind: 10, smallBlind: 5, effectiveStack: 1000,
+    limpersBefore: 0, raisesBefore: 0, opponentsInHand: opps, playersLeftToAct: opps,
+    chosenAction: { type: 'fold', amount: 0, toAmount: 0 }
+  });
+  assert.equal(utgRev.recommendedAction, 'fold');
+
+  const hjRev = evaluateDecision({
+    decisionIndex: 0, street: 'preflop', heroPosition: 'HJ', heroCards: kto, board: [],
+    pot: 15, toCall: 10, currentBet: 10, bigBlind: 10, smallBlind: 5, effectiveStack: 1000,
+    limpersBefore: 0, raisesBefore: 0, opponentsInHand: opps, playersLeftToAct: opps.slice(0, 4),
+    chosenAction: { type: 'fold', amount: 0, toAmount: 0 }
+  });
+  assert.equal(hjRev.recommendedAction, 'fold');
+  assert.ok(hjRev.acceptableActions.includes('raise'));
+
+  const btnRev = evaluateDecision({
+    decisionIndex: 0, street: 'preflop', heroPosition: 'BTN', heroCards: kto, board: [],
+    pot: 15, toCall: 10, currentBet: 10, bigBlind: 10, smallBlind: 5, effectiveStack: 1000,
+    limpersBefore: 0, raisesBefore: 0, opponentsInHand: opps, playersLeftToAct: opps.slice(0, 2),
+    chosenAction: { type: 'raise', amount: 30, toAmount: 30 }
+  });
+  assert.equal(btnRev.recommendedAction, 'raise');
+
+  const sb4Rev = evaluateDecision({
+    decisionIndex: 0, street: 'preflop', heroPosition: 'SB', heroCards: kto, board: [],
+    pot: 55, toCall: 5, currentBet: 10, heroCurrentBet: 5, bigBlind: 10, smallBlind: 5, effectiveStack: 1000,
+    limpersBefore: 4, raisesBefore: 0, opponentsInHand: opps, playersLeftToAct: opps.slice(0, 1),
+    chosenAction: { type: 'limp', amount: 5, toAmount: 10 }
+  });
+  assert.equal(sb4Rev.recommendedAction, 'call');
+  assert.equal(sb4Rev.assessment, 'good');
+
+  const bb4Rev = evaluateDecision({
+    decisionIndex: 0, street: 'preflop', heroPosition: 'BB', heroCards: kto, board: [],
+    pot: 55, toCall: 0, currentBet: 10, heroCurrentBet: 10, bigBlind: 10, smallBlind: 5, effectiveStack: 1000,
+    limpersBefore: 4, raisesBefore: 0, opponentsInHand: opps.slice(0, 4), playersLeftToAct: [],
+    chosenAction: { type: 'check', amount: 0, toAmount: 10 }
+  });
+  assert.equal(bb4Rev.recommendedAction, 'check');
+  assert.equal(bb4Rev.assessment, 'good');
+
+  // Steep 11:1 SB completion also accepts suited/connected hands like Q5s and T9o, while still folding 72o
+  const sbQ5s = evaluateDecision({
+    decisionIndex: 0, street: 'preflop', heroPosition: 'SB', heroCards: parseCards('Qs 5s'), board: [],
+    pot: 55, toCall: 5, currentBet: 10, heroCurrentBet: 5, bigBlind: 10, smallBlind: 5, effectiveStack: 1000,
+    limpersBefore: 4, raisesBefore: 0, opponentsInHand: opps, playersLeftToAct: opps.slice(0, 1),
+    chosenAction: { type: 'limp', amount: 5, toAmount: 10 }
+  });
+  assert.equal(sbQ5s.recommendedAction, 'call');
+
+  const sb72o = evaluateDecision({
+    decisionIndex: 0, street: 'preflop', heroPosition: 'SB', heroCards: parseCards('7h 2d'), board: [],
+    pot: 55, toCall: 5, currentBet: 10, heroCurrentBet: 5, bigBlind: 10, smallBlind: 5, effectiveStack: 1000,
+    limpersBefore: 4, raisesBefore: 0, opponentsInHand: opps, playersLeftToAct: opps.slice(0, 1),
+    chosenAction: { type: 'fold', amount: 0, toAmount: 0 }
+  });
+  assert.equal(sb72o.recommendedAction, 'fold');
+
+  // Medium-strength river check explanation must NEVER refer to "strong draws"
+  const riverMedCheck = evaluateDecision({
+    decisionIndex: 0, street: 'river', heroPosition: 'SB', heroCards: kto,
+    board: parseCards('Kd 8s 4c 2h 7d'), pot: 90, toCall: 0, currentBet: 0,
+    heroStack: 950, bigBlind: 10, effectiveStack: 950, spr: 10.5,
+    activeOpponentCount: 3, playersInHandCount: 4, isInPosition: false, isOutOfPosition: true,
+    opponentsInHand: opps.slice(0, 3), streetActions: [], lastAggressor: null,
+    chosenAction: { type: 'check', amount: 0, toAmount: 0 }
+  });
+  assert.ok(!/strong draw|drawing hand/i.test(riverMedCheck.explanation), `River explanation mentioned draws: ${riverMedCheck.explanation}`);
+});

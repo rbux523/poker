@@ -352,7 +352,7 @@ export function recommendPreflopStrategy(snapshot) {
       principle = 'Raise or fold first-in rather than open-limping';
       explanation = `${hand.notation} is strong enough to open-raise from ${pos} with ${table.behindCount} player${table.behindCount === 1 ? '' : 's'} left to act behind you. Raising builds the pot with stronger cards and takes the betting initiative.${table.lowFoldEquity ? ` Because opponents behind call raises often (~${Math.round(table.avgCallRaise * 100)}%), opening to ~${recommendedSizeBB} BB builds value when you are ahead.` : ''}`;
     } else if (borderlineOpen) {
-      primary = table.isVeryLooseTable && isEarly ? 'fold' : 'raise';
+      primary = table.isVeryLooseTable && (isEarly || isMiddle) ? 'fold' : 'raise';
       acceptable = [primary === 'raise' ? 'fold' : 'raise'];
       closeSpot = true;
       principle = 'Adapt borderline hands to position and how often opponents behind fold';
@@ -382,12 +382,19 @@ export function recommendPreflopStrategy(snapshot) {
 
     const sbValueRaise = hand.isPremium || hand.notation === 'TT' || hand.notation === 'AQo' || hand.notation === 'AJs' || hand.notation === 'KQs';
 
+    const deepMultiLimperOdds = limpers >= 3 && potOdds.ratio >= 8.5;
+    const sbMultiLimperComplete =
+      deepMultiLimperOdds &&
+      (hand.suited || // any two suited cards at 9:1–11:1 pot odds
+        (hand.hi >= 11 && hand.lo >= 9) || // K9o, Q9o, J9o
+        (hand.gap === 1 && hand.lo >= 8)); // T9o, 98o
+
     if (sbValueRaise) {
       primary = 'raise';
       acceptable = !hand.isPremium && limpers >= 3 ? ['call'] : [];
       principle = 'Raise strong hands from the Small Blind for value over limpers';
       explanation = `With ${hand.notation} in the Small Blind against ${limpers} limper${limpers > 1 ? 's' : ''}, your hand is far ahead of wide limping ranges. Raising larger (~${recommendedSizeBB} BB) builds value from worse calls. ${limpers >= 3 && !hand.isPremium ? 'Because you will act first postflop in a multiway pot, completing is also a lower-variance alternative.' : ''}`;
-    } else if (hand.isSbCompletable && table.bbPfr <= 0.14) {
+    } else if ((hand.isSbCompletable || sbMultiLimperComplete) && table.bbPfr <= 0.14) {
       primary = 'call';
       // Playable hands like KJo, QJo, ATo: completing is preferred; raising can be marginal; folding is conservative
       if (hand.isSolidPlayable || hand.notation === 'KJo' || hand.notation === 'ATo' || hand.notation === 'QJo') {
