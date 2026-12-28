@@ -16,6 +16,8 @@ export function createDefaultSettings() {
     startingStack: 200,
     animationSpeed: 'normal', // 'normal' | 'fast' | 'instant'
     presetId: 'casual_home',
+    heroAvatar: null,
+    heroCharacterName: null,
     opponents: TABLE_PRESETS.casual_home.opponents(),
     autoTopUp: true,
     showFoldRunoutOption: true

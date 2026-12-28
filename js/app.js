@@ -16,7 +16,7 @@ import {
   dealRemainingBoardPreview
 } from './engine.js';
 import { evaluateBestHand } from './evaluator.js';
-import { chooseOpponentAction, TABLE_PRESETS, cloneOpponents, assignRandomAvatars } from './opponents.js';
+import { chooseOpponentAction, TABLE_PRESETS, cloneOpponents, assignRandomTableAvatars } from './opponents.js';
 import { estimateRangeEquity, estimateActualCardsEquity } from './equity.js';
 import { evaluateHandDecisions } from './coaching.js';
 import { recordCompletedHand, recordDrillDecision } from './stats.js';
@@ -120,15 +120,33 @@ class PokerTrainerApp {
       this.postFoldRunoutBoard = saved.postFoldRunoutBoard || null;
       this.lastReviews = Array.isArray(saved.lastReviews) ? saved.lastReviews : [];
 
-      // Backfill avatars cleanly if resuming an older pre-avatar saved state
-      const needsAvatars = this.tableState.players.some((p) => !p.isHuman && !p.avatar);
-      if (needsAvatars && this.avatarCatalog.length) {
-        const assigned = assignRandomAvatars(this.persisted.settings.opponents, this.avatarCatalog);
-        this.persisted.settings.opponents = assigned;
-        for (let i = 1; i < this.tableState.players.length; i++) {
-          this.tableState.players[i].name = assigned[i - 1].name;
-          this.tableState.players[i].avatar = assigned[i - 1].avatar;
+      // Backfill avatars cleanly if resuming an older saved state missing Hero or opponent avatars
+      const needsOppAvatars = this.tableState.players.some((p) => !p.isHuman && !p.avatar);
+      const needsHeroAvatar = !this.tableState.players[0]?.avatar;
+      if ((needsOppAvatars || needsHeroAvatar) && this.avatarCatalog.length) {
+        if (needsOppAvatars) {
+          const cast = assignRandomTableAvatars(this.persisted.settings.opponents, this.avatarCatalog);
+          this.persisted.settings.heroAvatar = cast.heroAvatar;
+          this.persisted.settings.heroCharacterName = cast.heroCharacterName;
+          this.persisted.settings.opponents = cast.opponents;
+          this.tableState.players[0].avatar = cast.heroAvatar;
+          this.tableState.players[0].characterName = cast.heroCharacterName;
+          for (let i = 1; i < this.tableState.players.length; i++) {
+            this.tableState.players[i].name = cast.opponents[i - 1].name;
+            this.tableState.players[i].avatar = cast.opponents[i - 1].avatar;
+          }
+        } else if (needsHeroAvatar) {
+          const used = new Set(this.tableState.players.slice(1).map((p) => p.avatar));
+          const available = this.avatarCatalog.filter((a) => !used.has(`./${a.file}`) && !used.has(a.file));
+          const pool = available.length ? available : this.avatarCatalog;
+          const pick = pool[Math.floor(Math.random() * pool.length)];
+          const rel = pick.file.startsWith('./') ? pick.file : `./${pick.file}`;
+          this.persisted.settings.heroAvatar = rel;
+          this.persisted.settings.heroCharacterName = pick.name;
+          this.tableState.players[0].avatar = rel;
+          this.tableState.players[0].characterName = pick.name;
         }
+        this.persistActiveGame();
       }
 
       this.renderFullTable();
@@ -143,12 +161,12 @@ class PokerTrainerApp {
       return;
     }
 
-    // Fresh game: randomize 5 distinct character avatars and start Hand #1
+    // Fresh game: randomize 6 distinct character avatars (You + 5 opponents) and start Hand #1
     if (this.avatarCatalog.length) {
-      this.persisted.settings.opponents = assignRandomAvatars(
-        this.persisted.settings.opponents,
-        this.avatarCatalog
-      );
+      const cast = assignRandomTableAvatars(this.persisted.settings.opponents, this.avatarCatalog);
+      this.persisted.settings.heroAvatar = cast.heroAvatar;
+      this.persisted.settings.heroCharacterName = cast.heroCharacterName;
+      this.persisted.settings.opponents = cast.opponents;
       this.preflopSession = this.createNewPreflopSession();
     }
     this.initTableAndDeal();
@@ -176,10 +194,10 @@ class PokerTrainerApp {
     this.persisted = resetSessionStats(this.persisted);
     this.persisted = clearActiveGame(this.persisted);
     if (this.avatarCatalog.length) {
-      this.persisted.settings.opponents = assignRandomAvatars(
-        this.persisted.settings.opponents,
-        this.avatarCatalog
-      );
+      const cast = assignRandomTableAvatars(this.persisted.settings.opponents, this.avatarCatalog);
+      this.persisted.settings.heroAvatar = cast.heroAvatar;
+      this.persisted.settings.heroCharacterName = cast.heroCharacterName;
+      this.persisted.settings.opponents = cast.opponents;
       this.preflopSession = this.createNewPreflopSession();
     }
     savePersistedState(this.persisted);
@@ -414,7 +432,16 @@ class PokerTrainerApp {
   initTableAndDeal() {
     const s = this.persisted.settings;
     const players = [
-      { id: 'hero', name: 'You', isHuman: true, archetype: 'Hero', profile: null, stack: s.startingStack },
+      {
+        id: 'hero',
+        name: 'You',
+        avatar: s.heroAvatar || null,
+        characterName: s.heroCharacterName || 'You',
+        isHuman: true,
+        archetype: 'Hero',
+        profile: null,
+        stack: s.startingStack
+      },
       ...cloneOpponents(s.opponents).map((o) => ({ ...o, isHuman: false, stack: s.startingStack }))
     ];
     this.tableState = createTableState({
@@ -1461,7 +1488,10 @@ class PokerTrainerApp {
     if (shuffleBtn) {
       shuffleBtn.addEventListener('click', () => {
         if (this.avatarCatalog.length) {
-          this.draftSettings.opponents = assignRandomAvatars(this.draftSettings.opponents, this.avatarCatalog);
+          const cast = assignRandomTableAvatars(this.draftSettings.opponents, this.avatarCatalog);
+          this.draftSettings.heroAvatar = cast.heroAvatar;
+          this.draftSettings.heroCharacterName = cast.heroCharacterName;
+          this.draftSettings.opponents = cast.opponents;
           this.renderDraftSettings();
         }
       });

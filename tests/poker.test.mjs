@@ -29,7 +29,7 @@ import {
   getPublicTableView
 } from '../js/engine.js';
 import { calculatePotOdds, estimateRangeEquity } from '../js/equity.js';
-import { TABLE_PRESETS, chooseOpponentAction, assignRandomAvatars } from '../js/opponents.js';
+import { TABLE_PRESETS, chooseOpponentAction, assignRandomAvatars, assignRandomTableAvatars } from '../js/opponents.js';
 import { evaluateDecision } from '../js/coaching.js';
 import { createInitialStatsState, recordCompletedHand, summarizeStats } from '../js/stats.js';
 import {
@@ -499,6 +499,11 @@ test('Random avatar assignment selects 5 unique characters with relative SVG pat
   for (const o of assigned) {
     assert.ok(o.avatar.startsWith('./SVG/'));
   }
+
+  const fullCast = assignRandomTableAvatars(opps, sampleCatalog, createSeededRng(42));
+  assert.ok(fullCast.heroAvatar.startsWith('./SVG/'));
+  const allAvatars = [fullCast.heroAvatar, ...fullCast.opponents.map((o) => o.avatar)];
+  assert.equal(new Set(allAvatars).size, 6);
 });
 
 test('Chip stack breakdown follows exact doubling denominations (Red 1 -> Blue 2 -> Green 4 -> Yellow 8 -> Black 16)', () => {

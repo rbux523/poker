@@ -57,6 +57,7 @@ export function createTableState({
       id: p.id || `seat-${seat}`,
       name: p.name,
       avatar: p.avatar || null,
+      characterName: p.characterName || null,
       isHuman: Boolean(p.isHuman),
       archetype: p.archetype || '',
       profile: p.profile ? { ...p.profile } : null,

@@ -190,7 +190,7 @@ export function renderTableSeats(container, state, { revealShowdownCards = false
                 </div>
                 <div class="seat-meta">
                   <span class="seat-stack">${p.stack}</span>
-                  <span class="seat-style">${escapeHtml(p.isHuman ? 'You' : p.archetype)}</span>
+                  <span class="seat-style">${escapeHtml(p.isHuman ? (p.characterName || 'You') : p.archetype)}</span>
                 </div>
               </div>
             </div>

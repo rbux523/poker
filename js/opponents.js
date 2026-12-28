@@ -246,6 +246,38 @@ export function assignRandomAvatars(opponents, catalog, rng = null) {
   });
 }
 
+/**
+ * Randomly assigns distinct character avatars for both Hero (seat 0) and all
+ * opponents from a single shuffle so no character ever appears twice at the table.
+ */
+export function assignRandomTableAvatars(opponents, catalog, rng = null) {
+  if (!Array.isArray(catalog) || catalog.length === 0) {
+    return {
+      heroAvatar: null,
+      heroCharacterName: null,
+      opponents: cloneOpponents(opponents)
+    };
+  }
+  const pool = shuffleDeck(catalog, rng);
+  const heroPick = pool[0];
+  const heroAvatar = heroPick.file?.startsWith('./') ? heroPick.file : `./${heroPick.file}`;
+  const oppList = opponents.map((opp, idx) => {
+    const pick = pool[(idx + 1) % pool.length];
+    const relPath = pick.file?.startsWith('./') ? pick.file : `./${pick.file}`;
+    return {
+      ...opp,
+      name: pick.name || opp.name,
+      avatar: relPath,
+      profile: { ...opp.profile }
+    };
+  });
+  return {
+    heroAvatar,
+    heroCharacterName: heroPick.name || null,
+    opponents: oppList
+  };
+}
+
 function clamp(v, lo, hi) {
   return Math.max(lo, Math.min(hi, v));
 }
