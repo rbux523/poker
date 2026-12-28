@@ -75,6 +75,7 @@ class PokerTrainerApp {
     this.postFoldRunoutBoard = null;
     this.lastReviews = [];
     this.lastEquityMap = {};
+    this.latestAiSummaryText = '';
 
     // Secondary trainer state
     this.preflopSession = this.createNewPreflopSession();
@@ -300,9 +301,7 @@ class PokerTrainerApp {
       reviewOutcomeBanner: document.getElementById('review-outcome-banner'),
       reviewShowdownStrip: document.getElementById('review-showdown-strip'),
       reviewDecisions: document.getElementById('review-decisions'),
-      reviewAiText: document.getElementById('review-ai-text'),
       btnCopyAiReview: document.getElementById('btn-copy-ai-review'),
-      tableAiText: document.getElementById('table-ai-text'),
       btnCopyAiTable: document.getElementById('btn-copy-ai-table'),
       btnReviewClose: document.getElementById('btn-review-close'),
       btnReviewNext: document.getElementById('btn-review-next'),
@@ -368,12 +367,8 @@ class PokerTrainerApp {
     this.el.btnReviewNext.addEventListener('click', () => this.dealNextHand());
     this.el.btnReviewNextBottom.addEventListener('click', () => this.dealNextHand());
 
-    this.el.btnCopyAiReview.addEventListener('click', () => this.copyAiSummary(this.el.reviewAiText, this.el.btnCopyAiReview));
-    this.el.btnCopyAiTable.addEventListener('click', (e) => {
-      e.preventDefault();
-      e.stopPropagation();
-      this.copyAiSummary(this.el.tableAiText, this.el.btnCopyAiTable);
-    });
+    this.el.btnCopyAiReview.addEventListener('click', () => this.copyAiSummary(this.el.btnCopyAiReview));
+    this.el.btnCopyAiTable.addEventListener('click', () => this.copyAiSummary(this.el.btnCopyAiTable));
 
     // Settings Modal
     this.el.settingsOpenBtn.addEventListener('click', () => this.openSettingsModal());
@@ -475,6 +470,7 @@ class PokerTrainerApp {
     this.postFoldRunoutBoard = null;
     this.lastReviews = [];
     this.lastEquityMap = {};
+    this.latestAiSummaryText = '';
     this.visibleBoardCount = 0;
     this.el.reviewOverlay.classList.add('hidden');
     this.el.postFoldControls.classList.add('hidden');
@@ -531,7 +527,7 @@ class PokerTrainerApp {
   updateAiSummaryBoxes() {
     if (!this.tableState) return;
     const presetName = TABLE_PRESETS[this.persisted.settings.presetId]?.name || 'Custom Table';
-    const text = buildAiHandSummary(this.tableState, {
+    this.latestAiSummaryText = buildAiHandSummary(this.tableState, {
       reviews: this.tableState.handComplete ? this.lastReviews : [],
       equityMap: this.lastEquityMap,
       presetName,
@@ -539,26 +535,32 @@ class PokerTrainerApp {
       revealedOpponents: this.postFoldRevealOpponents,
       runoutBoard: this.postFoldRunoutBoard
     });
-    if (this.el.tableAiText) this.el.tableAiText.value = text;
-    if (this.el.reviewAiText && this.tableState.handComplete) this.el.reviewAiText.value = text;
   }
 
-  async copyAiSummary(textareaEl, buttonEl) {
-    if (!textareaEl) return;
-    const text = textareaEl.value;
+  async copyAiSummary(buttonEl) {
+    this.updateAiSummaryBoxes();
+    const text = this.latestAiSummaryText;
+    if (!text || !buttonEl) return;
     const originalLabel = buttonEl.textContent;
+    let copied = false;
     try {
       if (navigator.clipboard && navigator.clipboard.writeText) {
         await navigator.clipboard.writeText(text);
-      } else {
-        textareaEl.select();
-        document.execCommand('copy');
+        copied = true;
       }
-      buttonEl.textContent = 'Copied!';
     } catch {
-      textareaEl.select();
-      try { document.execCommand('copy'); buttonEl.textContent = 'Copied!'; } catch { buttonEl.textContent = 'Select & Copy'; }
+      copied = false;
     }
+    if (!copied) {
+      const tmp = document.createElement('textarea');
+      tmp.value = text;
+      tmp.style.cssText = 'position:fixed;opacity:0;pointer-events:none;';
+      document.body.appendChild(tmp);
+      tmp.select();
+      try { copied = document.execCommand('copy'); } catch { copied = false; }
+      tmp.remove();
+    }
+    buttonEl.textContent = copied ? 'Copied!' : 'Copy failed';
     setTimeout(() => { buttonEl.textContent = originalLabel; }, 1800);
   }
 
