@@ -573,7 +573,7 @@ export function renderSettingsModal(container, draftSettings) {
 
     <div style="display:flex;align-items:center;gap:8px;font-size:13px;">
       <input type="checkbox" id="set-autotopup" ${draftSettings.autoTopUp ? 'checked' : ''}>
-      <label for="set-autotopup">Automatically rebuy busted players to starting stack between hands (keeps table 7-handed)</label>
+      <label for="set-autotopup">Automatically rebuy busted players to starting stack between hands (keeps table 6-handed)</label>
     </div>
 
     <div>

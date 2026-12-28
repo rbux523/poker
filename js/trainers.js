@@ -12,10 +12,10 @@ import { createTableState, startNewHand, getLegalActions, applyAction, getPublic
 import { chooseOpponentAction, TABLE_PRESETS } from './opponents.js';
 import { evaluateDecision } from './coaching.js';
 
-const POSITIONS_7 = ['UTG', 'LJ', 'HJ', 'CO', 'BTN', 'SB', 'BB'];
+const POSITIONS_6 = ['UTG', 'HJ', 'CO', 'BTN', 'SB', 'BB'];
 
 /**
- * Generates a genuinely random 7-handed preflop scenario (random hole cards,
+ * Generates a genuinely random 6-handed preflop scenario (random hole cards,
  * realistic position, limpers, or open raise) for the Starting-Hand Trainer.
  */
 export function generatePreflopDrillScenario(opponents = TABLE_PRESETS.casual_home.opponents(), rng = null) {
@@ -26,8 +26,8 @@ export function generatePreflopDrillScenario(opponents = TABLE_PRESETS.casual_ho
   const stack = 200;
 
   // Pick a random position
-  const posIdx = randomInt(POSITIONS_7.length, rng);
-  const heroPos = POSITIONS_7[posIdx];
+  const posIdx = randomInt(POSITIONS_6.length, rng);
+  const heroPos = POSITIONS_6[posIdx];
 
   // Realistic action before Hero weighted toward home-game spots (unopened, limpers, occasional raise)
   const scenarioRoll = randomInt(100, rng);
@@ -39,22 +39,23 @@ export function generatePreflopDrillScenario(opponents = TABLE_PRESETS.casual_ho
   const streetActions = [];
   let preflopAggressor = null;
 
-  const actingBeforeCount = posIdx; // 0 for UTG, up to 6 for BB
-  const priorPositions = POSITIONS_7.slice(0, actingBeforeCount);
+  const actingBeforeCount = posIdx; // 0 for UTG, up to 5 for BB
+  const priorPositions = POSITIONS_6.slice(0, actingBeforeCount);
+  const oppCount = opponents.length;
 
   if (actingBeforeCount === 0) {
     // UTG is always unopened
   } else if (scenarioRoll < 28) {
     // Unopened pot (everyone before folded)
     priorPositions.forEach((p, idx) => {
-      streetActions.push({ street: 'preflop', seat: idx + 1, name: opponents[idx % 6].name, position: p, type: 'fold', amount: 0, toAmount: 0 });
+      streetActions.push({ street: 'preflop', seat: idx + 1, name: opponents[idx % oppCount].name, position: p, type: 'fold', amount: 0, toAmount: 0 });
     });
   } else if (scenarioRoll < 74) {
     // 1 to 3 limpers (signature loose-passive home game spot!)
     const maxL = Math.min(3, actingBeforeCount);
     limpersBefore = 1 + randomInt(maxL, rng);
     for (let i = 0; i < actingBeforeCount; i++) {
-      const opp = opponents[i % 6];
+      const opp = opponents[i % oppCount];
       if (i < limpersBefore) {
         const amt = priorPositions[i] === 'SB' ? sb : bb;
         pot += amt;
@@ -69,13 +70,13 @@ export function generatePreflopDrillScenario(opponents = TABLE_PRESETS.casual_ho
     const raiseMult = [3, 3, 4, 2.5][randomInt(4, rng)];
     currentBet = Math.round(raiseMult * bb);
     const raiserIdx = randomInt(actingBeforeCount, rng);
-    const raiserOpp = opponents[raiserIdx % 6];
+    const raiserOpp = opponents[raiserIdx % oppCount];
     pot += currentBet;
     preflopAggressor = { street: 'preflop', seat: raiserIdx + 1, name: raiserOpp.name, position: priorPositions[raiserIdx], type: 'raise', amount: currentBet, toAmount: currentBet };
     streetActions.push(preflopAggressor);
     // Optional caller after raiser
     if (actingBeforeCount - raiserIdx > 1 && randomInt(100, rng) < 45) {
-      const callerOpp = opponents[(raiserIdx + 1) % 6];
+      const callerOpp = opponents[(raiserIdx + 1) % oppCount];
       pot += currentBet;
       streetActions.push({ street: 'preflop', seat: raiserIdx + 2, name: callerOpp.name, position: priorPositions[raiserIdx + 1], type: 'call', amount: currentBet, toAmount: currentBet });
     }
@@ -86,22 +87,22 @@ export function generatePreflopDrillScenario(opponents = TABLE_PRESETS.casual_ho
     currentBet = 18;
     pot += openAmt + currentBet;
     const r1 = opponents[0];
-    const r2 = opponents[4];
+    const r2 = opponents[Math.min(3, oppCount - 1)];
     streetActions.push({ street: 'preflop', seat: 1, name: r1.name, position: priorPositions[0], type: 'raise', amount: openAmt, toAmount: openAmt });
-    preflopAggressor = { street: 'preflop', seat: 5, name: r2.name, position: priorPositions[Math.min(1, actingBeforeCount - 1)], type: 'reraise', amount: currentBet, toAmount: currentBet };
+    preflopAggressor = { street: 'preflop', seat: Math.min(4, oppCount), name: r2.name, position: priorPositions[Math.min(1, actingBeforeCount - 1)], type: 'reraise', amount: currentBet, toAmount: currentBet };
     streetActions.push(preflopAggressor);
   }
 
   const toCall = Math.max(0, currentBet - heroCurrentBet);
-  const playersLeftToAct = POSITIONS_7.slice(posIdx + 1).map((p, idx) => {
-    const opp = opponents[(posIdx + idx) % 6];
+  const playersLeftToAct = POSITIONS_6.slice(posIdx + 1).map((p, idx) => {
+    const opp = opponents[(posIdx + idx) % oppCount];
     return { seat: idx + 1, name: opp.name, position: p, stack, archetype: opp.archetype, profile: { ...opp.profile } };
   });
 
   const opponentsInHand = opponents.map((opp, idx) => ({
     seat: idx + 1,
     name: opp.name,
-    position: POSITIONS_7[(posIdx + idx + 1) % 7],
+    position: POSITIONS_6[(posIdx + idx + 1) % 6],
     stack,
     currentBet: idx < limpersBefore ? bb : 0,
     totalBet: idx < limpersBefore ? bb : 0,
@@ -194,7 +195,7 @@ export function generatePostflopDrillScenario(opponents = TABLE_PRESETS.casual_h
       smallBlind: 1,
       bigBlind: 2,
       startingStack: 200,
-      buttonSeat: randomInt(7, rng)
+      buttonSeat: randomInt(players.length, rng)
     });
     let state = startNewHand(table, { rng });
 
@@ -367,7 +368,7 @@ export const FOCUSED_DRILLS = [
         prompt: 'Three loose-passive players limp before you with 100 BB stacks. Only two passive blinds remain behind. You hold 6♠ 5♠ on the Button.'
       },
       {
-        title: '65s Under the Gun (7-Handed)',
+        title: '65s Under the Gun (6-Handed)',
         street: 'preflop',
         heroPosition: 'UTG',
         heroCards: '6h 5h',
@@ -378,7 +379,7 @@ export const FOCUSED_DRILLS = [
         heroStack: 200,
         limpersBefore: 0,
         raisesBefore: 0,
-        prompt: 'First to act Under the Gun with 6 players behind you. You look down at 6♥ 5♥.'
+        prompt: 'First to act Under the Gun with 5 players behind you. You look down at 6♥ 5♥.'
       },
       {
         title: '65s After Flopping Bottom Pair on A♦ 6♣ K♥',
@@ -616,7 +617,7 @@ export function buildCuratedScenario(spec, opponents = TABLE_PRESETS.casual_home
   const bb = 2;
   const toCall = spec.toCall || 0;
   const activeOpps = spec.activeOpponentCount || Math.max(1, (spec.limpersBefore || 0) + 1);
-  const selectedOpps = opponents.slice(0, Math.min(6, activeOpps));
+  const selectedOpps = opponents.slice(0, Math.min(opponents.length, activeOpps));
 
   const streetActions = [];
   if (spec.street !== 'preflop' && toCall > 0) {
@@ -624,7 +625,7 @@ export function buildCuratedScenario(spec, opponents = TABLE_PRESETS.casual_home
       street: spec.street,
       seat: 1,
       name: selectedOpps[0]?.name || 'Marcus',
-      position: 'MP',
+      position: 'HJ',
       type: 'bet',
       amount: toCall,
       toAmount: toCall
@@ -634,7 +635,7 @@ export function buildCuratedScenario(spec, opponents = TABLE_PRESETS.casual_home
         street: spec.street,
         seat: i + 2,
         name: selectedOpps[(i + 1) % selectedOpps.length]?.name || 'Devon',
-        position: 'HJ',
+        position: 'CO',
         type: 'call',
         amount: toCall,
         toAmount: toCall
@@ -644,7 +645,7 @@ export function buildCuratedScenario(spec, opponents = TABLE_PRESETS.casual_home
     streetActions.push({
       street: 'preflop',
       seat: 4,
-      name: opponents[3]?.name || 'Greg',
+      name: opponents[3]?.name || 'Priya',
       position: 'HJ',
       type: 'raise',
       amount: toCall,
@@ -657,8 +658,8 @@ export function buildCuratedScenario(spec, opponents = TABLE_PRESETS.casual_home
       ? spec.heroPosition === 'BTN'
         ? opponents.slice(0, 2).map((o, i) => ({ seat: i + 1, name: o.name, position: i === 0 ? 'SB' : 'BB', stack: spec.heroStack, archetype: o.archetype, profile: { ...o.profile } }))
         : spec.heroPosition === 'UTG'
-          ? opponents.map((o, i) => ({ seat: i + 1, name: o.name, position: POSITIONS_7[i + 1], stack: spec.heroStack, archetype: o.archetype, profile: { ...o.profile } }))
-          : opponents.slice(0, 3).map((o, i) => ({ seat: i + 1, name: o.name, position: POSITIONS_7[Math.min(6, i + 4)], stack: spec.heroStack, archetype: o.archetype, profile: { ...o.profile } }))
+          ? opponents.map((o, i) => ({ seat: i + 1, name: o.name, position: POSITIONS_6[Math.min(5, i + 1)], stack: spec.heroStack, archetype: o.archetype, profile: { ...o.profile } }))
+          : opponents.slice(0, 3).map((o, i) => ({ seat: i + 1, name: o.name, position: POSITIONS_6[Math.min(5, i + 3)], stack: spec.heroStack, archetype: o.archetype, profile: { ...o.profile } }))
       : [];
 
   const legalActions = {
@@ -707,7 +708,7 @@ export function buildCuratedScenario(spec, opponents = TABLE_PRESETS.casual_home
       opponentsInHand: selectedOpps.map((o, idx) => ({
         seat: idx + 1,
         name: o.name,
-        position: POSITIONS_7[(idx + 1) % 7],
+        position: POSITIONS_6[(idx + 1) % 6],
         stack: spec.heroStack,
         currentBet: 0,
         totalBet: 0,

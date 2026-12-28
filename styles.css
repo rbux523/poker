@@ -273,7 +273,7 @@ html, body {
   pointer-events: none;
 }
 
-/* Seat Coordinates around 7-handed oval (Seat 0 = Hero bottom center, clockwise 1..6) */
+/* Seat Coordinates around 6-handed oval (Seat 0 = Hero bottom center, clockwise 1..5) */
 .seat {
   position: absolute;
   pointer-events: auto;
@@ -284,12 +284,11 @@ html, body {
 }
 
 .seat[data-seat="0"] { left: 50%; top: 87%; width: 224px; z-index: 12; }
-.seat[data-seat="1"] { left: 13%; top: 68%; }
-.seat[data-seat="2"] { left: 13%; top: 29%; }
-.seat[data-seat="3"] { left: 34%; top: 14%; }
-.seat[data-seat="4"] { left: 66%; top: 14%; }
-.seat[data-seat="5"] { left: 87%; top: 29%; }
-.seat[data-seat="6"] { left: 87%; top: 68%; }
+.seat[data-seat="1"] { left: 14%; top: 66%; }
+.seat[data-seat="2"] { left: 14%; top: 27%; }
+.seat[data-seat="3"] { left: 50%; top: 11%; }
+.seat[data-seat="4"] { left: 86%; top: 27%; }
+.seat[data-seat="5"] { left: 86%; top: 66%; }
 
 .seat-card {
   background: rgba(16, 23, 30, 0.92);
@@ -519,7 +518,7 @@ html, body {
 .table-center {
   position: absolute;
   left: 50%;
-  top: 46%;
+  top: 50%;
   transform: translate(-50%, -50%);
   display: flex;
   flex-direction: column;
@@ -1448,13 +1447,12 @@ html, body {
   }
 
   .seat { width: 92px; }
-  .seat[data-seat="0"] { left: 50%; top: 84%; width: 158px; }
-  .seat[data-seat="1"] { left: 15%; top: 63%; }
-  .seat[data-seat="2"] { left: 15%; top: 29%; }
-  .seat[data-seat="3"] { left: 34%; top: 13%; }
-  .seat[data-seat="4"] { left: 66%; top: 13%; }
-  .seat[data-seat="5"] { left: 85%; top: 29%; }
-  .seat[data-seat="6"] { left: 85%; top: 63%; }
+  .seat[data-seat="0"] { left: 50%; top: 85%; width: 158px; }
+  .seat[data-seat="1"] { left: 16%; top: 64%; }
+  .seat[data-seat="2"] { left: 16%; top: 27%; }
+  .seat[data-seat="3"] { left: 50%; top: 12%; }
+  .seat[data-seat="4"] { left: 84%; top: 27%; }
+  .seat[data-seat="5"] { left: 84%; top: 64%; }
 
   .seat-card { padding: 4px 6px; border-radius: 8px; }
   .seat-name { font-size: 10.5px; }
@@ -1514,12 +1512,11 @@ html, body {
   .felt-rail { min-height: 472px; }
   .seat { width: 84px; }
   .seat[data-seat="0"] { top: 86%; width: 152px; }
-  .seat[data-seat="1"] { left: 14%; top: 67%; }
-  .seat[data-seat="2"] { left: 14%; top: 26%; }
-  .seat[data-seat="3"] { left: 34%; top: 12%; }
-  .seat[data-seat="4"] { left: 66%; top: 12%; }
-  .seat[data-seat="5"] { left: 86%; top: 26%; }
-  .seat[data-seat="6"] { left: 86%; top: 67%; }
+  .seat[data-seat="1"] { left: 15%; top: 67%; }
+  .seat[data-seat="2"] { left: 15%; top: 26%; }
+  .seat[data-seat="3"] { left: 50%; top: 11%; }
+  .seat[data-seat="4"] { left: 85%; top: 26%; }
+  .seat[data-seat="5"] { left: 85%; top: 67%; }
 
   .table-center { top: 46%; width: 68%; }
   .board-cards { gap: 3px; min-height: 52px; }

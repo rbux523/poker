@@ -59,7 +59,7 @@ export function loadPersistedState(customStorage = null) {
         ...defaults.settings,
         ...(parsed.settings || {}),
         opponents:
-          Array.isArray(parsed.settings?.opponents) && parsed.settings.opponents.length === 6
+          Array.isArray(parsed.settings?.opponents) && parsed.settings.opponents.length === 5
             ? parsed.settings.opponents
             : defaults.settings.opponents
       },

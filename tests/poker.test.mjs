@@ -40,7 +40,7 @@ import {
 } from '../js/storage.js';
 import { FOCUSED_DRILLS, buildCuratedScenario, gradeDrillAction, generatePreflopDrillScenario, generatePostflopDrillScenario } from '../js/trainers.js';
 
-function make7Players(stacks = [200, 200, 200, 200, 200, 200, 200]) {
+function make6Players(stacks = [200, 200, 200, 200, 200, 200]) {
   const opps = TABLE_PRESETS.casual_home.opponents();
   return [
     { id: 'hero', name: 'You', isHuman: true, archetype: 'Hero', profile: null, stack: stacks[0] },
@@ -181,7 +181,7 @@ test('Split pot divides evenly and awards odd chip clockwise left of dealer butt
  * ========================================================================== */
 
 test('Turn order, blinds, dealer rotation, and illegal action guards work accurately', () => {
-  const table = createTableState({ players: make7Players(), smallBlind: 1, bigBlind: 2, buttonSeat: 0 });
+  const table = createTableState({ players: make6Players(), smallBlind: 1, bigBlind: 2, buttonSeat: 0 });
   const h1 = startNewHand(table, { rng: createSeededRng(101) });
 
   assert.equal(h1.buttonSeat, 0);
@@ -205,8 +205,8 @@ test('Turn order, blinds, dealer rotation, and illegal action guards work accura
 });
 
 test('Short all-in raises currentBet without reopening betting for players who already acted', () => {
-  // Seat 0: BTN (200), Seat 1: SB (200), Seat 2: BB (200), Seat 3: UTG (200), Seat 4: LJ (11 chips!)
-  const players = make7Players([200, 200, 200, 200, 11, 200, 200]);
+  // Seat 0: BTN (200), Seat 1: SB (200), Seat 2: BB (200), Seat 3: UTG (200), Seat 4: HJ (11 chips!), Seat 5: CO (200)
+  const players = make6Players([200, 200, 200, 200, 11, 200]);
   const table = createTableState({ players, smallBlind: 1, bigBlind: 2, buttonSeat: 0 });
   let st = startNewHand(table, { rng: createSeededRng(7) });
 
@@ -215,12 +215,12 @@ test('Short all-in raises currentBet without reopening betting for players who a
   assert.equal(st.lastFullRaiseSize, 8);
   assert.equal(st.actorSeat, 4);
 
-  // Seat 4 (LJ) moves all-in for 11 (only +1 over 10 — a SHORT all-in, < 8!)
+  // Seat 4 (HJ) moves all-in for 11 (only +1 over 10 — a SHORT all-in, < 8!)
   st = applyAction(st, { type: 'allin' });
   assert.equal(st.currentBet, 11);
 
-  // Seats 5, 6, 0, 1, 2 fold around back to Seat 3 (who ALREADY acted since last full raise)
-  for (const expectedSeat of [5, 6, 0, 1, 2]) {
+  // Seats 5, 0, 1, 2 fold around back to Seat 3 (who ALREADY acted since last full raise)
+  for (const expectedSeat of [5, 0, 1, 2]) {
     assert.equal(st.actorSeat, expectedSeat);
     st = applyAction(st, { type: 'fold' });
   }
@@ -234,8 +234,8 @@ test('Short all-in raises currentBet without reopening betting for players who a
   assert.equal(legalSeat3.canRaise, false);
 });
 
-test('Strict chip conservation and zero duplicate cards across 100 simulated 7-player hands', () => {
-  let table = createTableState({ players: make7Players(), smallBlind: 1, bigBlind: 2, startingStack: 200 });
+test('Strict chip conservation and zero duplicate cards across 100 simulated 6-player hands', () => {
+  let table = createTableState({ players: make6Players(), smallBlind: 1, bigBlind: 2, startingStack: 200 });
   const rng = createSeededRng(2026);
   const heroProfile = TABLE_PRESETS.balanced_rec.opponents()[0].profile;
 
@@ -243,7 +243,7 @@ test('Strict chip conservation and zero duplicate cards across 100 simulated 7-p
     let st = startNewHand(table, { rng, autoTopUp: true });
     const startTotal = st.players.reduce((s, p) => s + p.stack + p.totalBet, 0);
 
-    // Check no duplicate cards across all 7 players + remaining deck
+    // Check no duplicate cards across all 6 players + remaining deck
     const allDealt = [...st.players.flatMap((p) => p.holeCards), ...st.deck];
     assert.equal(allDealt.length, 52);
     assert.equal(new Set(allDealt.map((c) => c.code)).size, 52);
@@ -336,12 +336,9 @@ test('Monte Carlo range equity estimates AA heavily favored over random loose op
  * ========================================================================== */
 
 test('Decision snapshots exclude opponent hole cards and coaching is strictly non-results-oriented', () => {
-  // Even if Hero folds 72o preflop and a hypothetical board later brings 7-7-2,
-  // coaching evaluates ONLY the preflop snapshot and grades folding as Good!
-  const players = make7Players();
-  const table = createTableState({ players, smallBlind: 1, bigBlind: 2, buttonSeat: 3 });
-  // Seat 0 is UTG (left of BB seat 5? Let's make buttonSeat = 4 -> SB=5, BB=6, UTG=0!)
-  const table2 = createTableState({ players, smallBlind: 1, bigBlind: 2, buttonSeat: 4 });
+  // Button at seat 3 -> SB=4, BB=5, UTG=0!
+  const players = make6Players();
+  const table2 = createTableState({ players, smallBlind: 1, bigBlind: 2, buttonSeat: 3 });
   let st = startNewHand(table2, { rng: createSeededRng(55) });
   // Overwrite Hero's cards to 7c 2d cleanly before decision
   st.players[0].holeCards = parseCards('7c 2d');

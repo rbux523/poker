@@ -105,24 +105,6 @@ export const DEFAULT_HOME_GAME_OPPONENTS = [
   },
   {
     id: 'opp-4',
-    name: 'Greg',
-    archetype: 'Tight-Passive',
-    description: 'Selective preflop and passive postflop; his raises almost always mean a monster.',
-    profile: {
-      vpip: 0.22,
-      pfr: 0.08,
-      limpFreq: 0.15,
-      callRaiseFreq: 0.38,
-      postflopAggression: 0.22,
-      bluffFreq: 0.05,
-      drawChase: 0.42,
-      weakPairCall: 0.35,
-      betSizeSensitivity: 0.68,
-      positionalAwareness: 0.55
-    }
-  },
-  {
-    id: 'opp-5',
     name: 'Priya',
     archetype: 'Moderately Aggressive',
     description: 'Raises strong hands, isolates limpers, and applies pressure in position.',
@@ -140,7 +122,7 @@ export const DEFAULT_HOME_GAME_OPPONENTS = [
     }
   },
   {
-    id: 'opp-6',
+    id: 'opp-5',
     name: 'Sam',
     archetype: 'Loose Draw Chaser',
     description: 'Loves suited cards and connectors; rarely folds flush or straight draws.',

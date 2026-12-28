@@ -12,22 +12,12 @@ import { getAllSources } from './sources.js';
 export const CHART_SCENARIOS = [
   {
     id: 'rfi_utg',
-    label: 'Unopened — UTG (7-Handed)',
-    ruleSummary: 'First to act with 6 players behind you. Tighter than 6-max UTG: focus on strong pairs (77+), strong broadways, and suited Aces/Kings that dominate calling-station ranges.',
+    label: 'Unopened — UTG (6-Handed)',
+    ruleSummary: 'First to act with 5 players behind you. Focus on strong pairs (77+), strong broadways, and suited Aces/Kings that dominate calling-station ranges.',
     buildSnapshot: (heroCards, opps) => ({
       street: 'preflop', heroPosition: 'UTG', heroCards, pot: 3, toCall: 2, currentBet: 2,
       bigBlind: 2, effectiveStack: 200, limpersBefore: 0, raisesBefore: 0,
       opponentsInHand: opps, playersLeftToAct: opps, legalActions: { canRaise: true }
-    })
-  },
-  {
-    id: 'rfi_lj',
-    label: 'Unopened — LJ (UTG+1)',
-    ruleSummary: 'Five players left to act. Still disciplined: add medium pairs (66), strong suited Aces/connectors (A9s, T9s), and raise-or-fold rather than open-limping.',
-    buildSnapshot: (heroCards, opps) => ({
-      street: 'preflop', heroPosition: 'LJ', heroCards, pot: 3, toCall: 2, currentBet: 2,
-      bigBlind: 2, effectiveStack: 200, limpersBefore: 0, raisesBefore: 0,
-      opponentsInHand: opps, playersLeftToAct: opps.slice(0, 5), legalActions: { canRaise: true }
     })
   },
   {

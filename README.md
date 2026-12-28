@@ -1,16 +1,16 @@
 # Hold'em Coach — Interactive Texas Hold'em Poker Trainer
 
-A static, zero-dependency, browser-native 7-player No-Limit Texas Hold'em simulator and post-hand coaching tool built specifically for improving decision-making in casual, loose-passive home games with friends.
+A static, zero-dependency, browser-native 6-player No-Limit Texas Hold'em simulator and post-hand coaching tool built specifically for improving decision-making in casual, loose-passive home games with friends.
 
 ## Features
 
-- **7-Player No-Limit Texas Hold'em Table:** Full preflop through showdown gameplay with a rotating dealer button, blinds, minimum-raise enforcement, short all-in non-reopening rules, side pots, split pots (with clockwise odd-chip distribution), and strict chip conservation.
+- **6-Player No-Limit Texas Hold'em Table:** Full preflop through showdown gameplay with a rotating dealer button, blinds, minimum-raise enforcement, short all-in non-reopening rules, side pots, split pots (with clockwise odd-chip distribution), and strict chip conservation.
 - **Unbiased Randomness:** Uses Web Crypto (`crypto.getRandomValues` with rejection sampling) + Fisher-Yates shuffle for live play, and a deterministic seeded PRNG (`Mulberry32`) for automated testing and debugging.
-- **Realistic Loose-Passive Home-Game Opponents:** Six individualized opponents (*Marcus*, *Devon*, *Tessa*, *Greg*, *Priya*, and *Sam*) with 10 configurable tendency sliders each, plus 5 table presets (*Casual Home Game*, *Extremely Loose-Passive*, *Balanced Recreational*, *Tight-Aggressive*, and *Custom*). Bots never see other players' hole cards or future community cards.
+- **Realistic Loose-Passive Home-Game Opponents:** Five individualized opponents (*Marcus*, *Devon*, *Tessa*, *Priya*, and *Sam*) with 10 configurable tendency sliders each, plus 5 table presets (*Casual Home Game*, *Extremely Loose-Passive*, *Balanced Recreational*, *Tight-Aggressive*, and *Custom*). Bots never see other players' hole cards or future community cards.
 - **Post-Hand Coaching & Review (Non-Results-Oriented):** Zero spoilers during play. After each hand concludes, every decision is reviewed chronologically using an immutable snapshot captured at the exact moment you acted—never judging decisions by undealt cards or opponents' revealed hands.
 - **Poker Math & Non-Blocking Equity Worker:** Exact pot odds, required equity, clean vs. dirty out discounting, overlapping combo-draw accounting, Rule of 4 and 2 notes, SPR, and asynchronous Web Worker Monte Carlo range equity.
 - **Multiple Training Modes:**
-  - Full 7-handed game (unbiased random dealing)
+  - Full 6-handed game (unbiased random dealing)
   - Starting-Hand Trainer (30-hand random preflop sessions)
   - Postflop Trainer (flops, turns, and rivers from coherent simulated preflop action)
   - Mistake Review (blind replay of past recorded mistakes stored in LocalStorage)
@@ -45,17 +45,17 @@ Coverage includes deck uniqueness, shuffle fairness and seeded reproducibility, 
 
 ```text
 .
-├── index.html            # Application shell, 7-seat table, action dock, review & secondary views
+├── index.html            # Application shell, 6-seat table, action dock, review & secondary views
 ├── styles.css            # Independent "Clubroom Felt & Brass" desktop & iPhone-responsive styling
 ├── favicon.svg           # Vector spade emblem
 ├── js/
 │   ├── deck.js           # 52-card deck, notation helpers, crypto & seeded Fisher-Yates shuffle
 │   ├── evaluator.js      # Best 5-of-7 evaluator, made-hand classifier, draw/dirty-out & board texture analyzer
 │   ├── pots.js           # Main pot, side pot, split pot, and clockwise odd-chip distribution
-│   ├── engine.js         # 7-handed NLHE state machine, legal actions, short all-in rules, leak-free snapshots
+│   ├── engine.js         # 6-handed NLHE state machine, legal actions, short all-in rules, leak-free snapshots
 │   ├── equity.js         # Pot odds, preflop strength scoring, public-range Monte Carlo & revealed-hand curiosity math
 │   ├── equity-worker.js  # Web Worker running Monte Carlo equity off the main UI thread
-│   ├── opponents.js      # 6 default home-game profiles, 5 table presets, and leak-free bot AI
+│   ├── opponents.js      # 5 default home-game profiles, 5 table presets, and leak-free bot AI
 │   ├── sources.js        # Registry of official rules, strategy articles, and supplemental discussions
 │   ├── coaching.js       # Source-linked heuristic coaching engine (preflop & postflop)
 │   ├── stats.js          # Session/lifetime statistics, contextual fold benchmarks, leak summary & trends

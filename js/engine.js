@@ -13,11 +13,12 @@ export const STREETS = ['preflop', 'flop', 'turn', 'river', 'showdown'];
 /**
  * Position names clockwise starting from BTN for 2 to 7 active players.
  */
-export function assignPositions(activeSeats, buttonSeat) {
+export function assignPositions(activeSeats, buttonSeat, totalSeats = 6) {
   const n = activeSeats.length;
+  const mod = Math.max(totalSeats, ...activeSeats.map((s) => s + 1));
   const ordered = activeSeats.slice().sort((a, b) => {
-    const da = (a - buttonSeat + 14) % 7;
-    const db = (b - buttonSeat + 14) % 7;
+    const da = (a - buttonSeat + mod * 2) % mod;
+    const db = (b - buttonSeat + mod * 2) % mod;
     return da - db;
   });
 
@@ -126,7 +127,7 @@ export function startNewHand(table, { rng = null, autoTopUp = true, forcedDeck =
     buttonSeat = nextActiveSeat(players, buttonSeat);
   }
 
-  const positions = assignPositions(activeSeats, buttonSeat);
+  const positions = assignPositions(activeSeats, buttonSeat, players.length);
   for (const p of players) {
     p.position = positions[p.seat] || 'OUT';
   }

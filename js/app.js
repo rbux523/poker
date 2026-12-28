@@ -842,7 +842,7 @@ class PokerTrainerApp {
             <span class="eyebrow">30-Hand Session Complete</span>
             <h1 style="margin:8px 0;">${sess.accurate} / ${sess.target} Solid Decisions (${pct}%)</h1>
             <p style="color:var(--text-muted);max-width:520px;margin:0 auto 20px;">
-              Every hand was randomly dealt across 7-handed positions, limpers, and raises—focusing on position-dependent discipline rather than a fixed fold percentage.
+              Every hand was randomly dealt across 6-handed positions, limpers, and raises—focusing on position-dependent discipline rather than a fixed fold percentage.
             </p>
             <button class="btn btn-raise" id="btn-preflop-restart">Start New 30-Hand Session</button>
           </div>
@@ -945,7 +945,7 @@ class PokerTrainerApp {
         <div class="section-header">
           <div>
             <h1>Postflop Trainer</h1>
-            <p>Realistic flops, turns, and rivers generated from coherent 7-handed preflop action.</p>
+            <p>Realistic flops, turns, and rivers generated from coherent 6-handed preflop action.</p>
           </div>
           <button class="icon-btn" id="btn-postflop-skip">New Postflop Spot</button>
         </div>
