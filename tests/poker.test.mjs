@@ -617,3 +617,17 @@ test('AI hand summary never leaks opponent hole cards mid-hand and includes deci
   assert.ok(doneSummary.includes("My Decisions & App Coach's Review"));
   assert.ok(doneSummary.includes('Coach reasoning:'));
 });
+
+test('Players who bust to $0 automatically buy back in for $10.00 on the next hand', () => {
+  const players = make6Players([0, 1000, 0, 1000, 1000, 1000]);
+  const table = createTableState({ players, smallBlind: 5, bigBlind: 10, startingStack: 1000 });
+  const h1 = startNewHand(table, { rng: createSeededRng(999), autoTopUp: true });
+
+  // Seat 0 (You) and Seat 2 busted at $0 -> both rebought to $10.00 (1000 cents, minus any blind posted)
+  assert.equal(h1.players[0].rebuys, 1);
+  assert.equal(h1.players[2].rebuys, 1);
+  assert.equal(h1.players[0].stack + h1.players[0].totalBet, 1000);
+  assert.equal(h1.players[2].stack + h1.players[2].totalBet, 1000);
+  assert.equal(h1.reboughtNames.length, 2);
+  assert.ok(h1.actions.some((a) => a.type === 'rebuy' && a.rebuyAmount === 1000));
+});

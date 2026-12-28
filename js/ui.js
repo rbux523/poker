@@ -724,7 +724,12 @@ export function renderSettingsModal(container, draftSettings) {
 export function renderActionSummaryLine(state) {
   const last = state.actions[state.actions.length - 1];
   if (!last) return 'New hand dealt.';
-  if (last.type === 'sb' || last.type === 'bb') return 'Blinds posted — action begins preflop.';
+  if (last.type === 'sb' || last.type === 'bb') {
+    if (state.reboughtNames?.length) {
+      return `${state.reboughtNames.join(' & ')} bought back in for ${formatMoney(state.startingStack)} — blinds posted.`;
+    }
+    return 'Blinds posted — action begins preflop.';
+  }
   const verbMap = {
     fold: 'folded',
     check: 'checked',

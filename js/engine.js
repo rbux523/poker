@@ -62,6 +62,7 @@ export function createTableState({
       archetype: p.archetype || '',
       profile: p.profile ? { ...p.profile } : null,
       stack: p.stack ?? startingStack,
+      rebuys: p.rebuys || 0,
       holeCards: [],
       folded: false,
       allIn: false,
@@ -95,14 +96,19 @@ export function createTableState({
  * Optionally tops up busted players to startingStack so 7-handed play continues smoothly.
  */
 export function startNewHand(table, { rng = null, autoTopUp = true, forcedDeck = null } = {}) {
+  const reboughtNames = [];
   const players = table.players.map((p) => {
     let stack = p.stack;
+    let rebuys = p.rebuys || 0;
     if (autoTopUp && stack <= 0) {
       stack = table.startingStack;
+      rebuys += 1;
+      reboughtNames.push(p.name);
     }
     return {
       ...p,
       stack,
+      rebuys,
       holeCards: [],
       folded: stack <= 0,
       allIn: false,
@@ -152,6 +158,22 @@ export function startNewHand(table, { rng = null, autoTopUp = true, forcedDeck =
   const bbSeat = nextActiveSeat(players, sbSeat);
 
   const actions = [];
+  for (const name of reboughtNames) {
+    const p = players.find((pl) => pl.name === name);
+    if (p) {
+      actions.push({
+        street: 'preflop',
+        seat: p.seat,
+        name: p.name,
+        position: p.position,
+        type: 'rebuy',
+        amount: 0,
+        rebuyAmount: table.startingStack,
+        toAmount: 0,
+        isAllIn: false
+      });
+    }
+  }
   const postBlind = (seat, amount, type) => {
     const p = players[seat];
     const posted = Math.min(amount, p.stack);
@@ -196,6 +218,7 @@ export function startNewHand(table, { rng = null, autoTopUp = true, forcedDeck =
     lastFullRaiseSize: table.bigBlind,
     actorSeat: firstActor,
     actions,
+    reboughtNames,
     decisionSnapshots: [],
     showdown: null,
     handComplete: false,
@@ -754,6 +777,7 @@ export function formatActionLog(state) {
   return state.actions.map((a) => {
     let text = `${a.name} (${a.position}) `;
     switch (a.type) {
+      case 'rebuy': text += `buys back in for ${formatMoney(a.rebuyAmount || 1000)}`; break;
       case 'sb': text += `posts SB ${formatMoney(a.amount)}`; break;
       case 'bb': text += `posts BB ${formatMoney(a.amount)}`; break;
       case 'fold': text += 'folds'; break;
