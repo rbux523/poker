@@ -5,7 +5,7 @@
  * statistics, reference charts, and LocalStorage persistence.
  */
 
-import { formatCards } from './deck.js';
+import { formatCards, formatMoney } from './deck.js';
 import {
   createTableState,
   startNewHand,
@@ -334,17 +334,18 @@ class PokerTrainerApp {
     });
     this.el.btnRaise.addEventListener('click', () => {
       const legal = getLegalActions(this.tableState, 0);
-      const val = Number(this.el.betInput.value);
-      this.handleHeroAction(legal.canBet ? 'bet' : 'raise', val);
+      const valCents = Math.round((Number(this.el.betInput.value) || 0) * 100);
+      this.handleHeroAction(legal.canBet ? 'bet' : 'raise', valCents);
     });
     this.el.btnAllIn.addEventListener('click', () => this.handleHeroAction('allin'));
 
     this.el.betSlider.addEventListener('input', () => {
-      this.el.betInput.value = this.el.betSlider.value;
+      this.el.betInput.value = (Number(this.el.betSlider.value) / 100).toFixed(2);
       this.updateRaiseButtonLabel();
     });
     this.el.betInput.addEventListener('input', () => {
-      this.el.betSlider.value = this.el.betInput.value;
+      const cents = Math.round((Number(this.el.betInput.value) || 0) * 100);
+      this.el.betSlider.value = String(cents);
       this.updateRaiseButtonLabel();
     });
 
@@ -494,7 +495,7 @@ class PokerTrainerApp {
 
     this.el.streetLabel.textContent = st.street.toUpperCase();
     this.el.handNumberLabel.textContent = `Hand #${st.handNumber}`;
-    this.el.potValue.textContent = String(st.pot);
+    this.el.potValue.textContent = formatMoney(st.pot);
     this.el.potChips.innerHTML = renderPotChipsHtml(st, { compact: false, maxPerCol: 6 });
     renderChipLegend(this.el.chipLegend, st.smallBlind);
     renderSidePots(this.el.sidePotsDisplay, st);
@@ -513,7 +514,7 @@ class PokerTrainerApp {
       const mainRes = st.showdown.potResults[0];
       if (mainRes) {
         const names = mainRes.winnerSeats.map((seat) => st.players[seat].name).join(' & ');
-        this.el.statusBanner.textContent = `${names} won ${mainRes.amount} (${mainRes.winningLabel}).`;
+        this.el.statusBanner.textContent = `${names} won ${formatMoney(mainRes.amount)} (${mainRes.winningLabel}).`;
       }
     } else if (st.actorSeat !== null) {
       const actor = st.players[st.actorSeat];
@@ -568,9 +569,9 @@ class PokerTrainerApp {
     const heroTurn = !st.handComplete && !this.isAnimating && st.actorSeat === 0 && legal.canAct;
 
     this.el.hudPosition.textContent = hero.position || '—';
-    this.el.hudToCall.textContent = String(heroTurn ? legal.toCall : 0);
-    this.el.hudPot.textContent = String(st.pot);
-    this.el.hudStack.textContent = String(hero.stack);
+    this.el.hudToCall.textContent = formatMoney(heroTurn ? legal.toCall : 0);
+    this.el.hudPot.textContent = formatMoney(st.pot);
+    this.el.hudStack.textContent = formatMoney(hero.stack);
 
     if (st.handComplete) {
       this.el.actionButtons.classList.add('hidden');
@@ -604,22 +605,25 @@ class PokerTrainerApp {
 
     this.el.btnFold.disabled = legal.canCheck; // Prevent accidental fold when checking is free
     this.el.btnCall.disabled = false;
-    this.el.btnCall.textContent = legal.canCheck ? 'Check' : `Call ${legal.callAmount}`;
+    this.el.btnCall.textContent = legal.canCheck ? 'Check' : `Call ${formatMoney(legal.callAmount)}`;
 
     const canSizeBet = legal.canBet || legal.canRaise;
     this.el.btnRaise.disabled = !canSizeBet;
     this.el.btnAllIn.disabled = !legal.canAllIn;
-    this.el.btnAllIn.textContent = `All-In (${legal.maxRaiseTo})`;
+    this.el.btnAllIn.textContent = `All-In (${formatMoney(legal.maxRaiseTo)})`;
 
     if (canSizeBet) {
+      const step = Math.max(1, st.smallBlind || 5);
       this.el.betSizingRow.classList.remove('hidden');
       this.el.betSlider.min = String(legal.minRaiseTo);
       this.el.betSlider.max = String(legal.maxRaiseTo);
+      this.el.betSlider.step = String(step);
       const defaultBet = this.computeDefaultBetSize(st, legal);
       this.el.betSlider.value = String(defaultBet);
-      this.el.betInput.min = String(legal.minRaiseTo);
-      this.el.betInput.max = String(legal.maxRaiseTo);
-      this.el.betInput.value = String(defaultBet);
+      this.el.betInput.min = (legal.minRaiseTo / 100).toFixed(2);
+      this.el.betInput.max = (legal.maxRaiseTo / 100).toFixed(2);
+      this.el.betInput.step = (step / 100).toFixed(2);
+      this.el.betInput.value = (defaultBet / 100).toFixed(2);
       this.renderQuickBetButtons(st, legal);
       this.updateRaiseButtonLabel();
     } else {
@@ -629,6 +633,7 @@ class PokerTrainerApp {
   }
 
   computeDefaultBetSize(st, legal) {
+    const unit = Math.max(1, st.smallBlind || 5);
     let target;
     if (st.street === 'preflop') {
       const limpers = st.actions.filter((a) => a.street === 'preflop' && a.type === 'limp').length;
@@ -636,36 +641,39 @@ class PokerTrainerApp {
     } else {
       target = Math.round(st.pot * 0.55);
     }
-    return Math.max(legal.minRaiseTo, Math.min(legal.maxRaiseTo, target));
+    const snapped = Math.round(target / unit) * unit;
+    return Math.max(legal.minRaiseTo, Math.min(legal.maxRaiseTo, snapped));
   }
 
   renderQuickBetButtons(st, legal) {
+    const unit = Math.max(1, st.smallBlind || 5);
+    const snap = (x) => Math.max(legal.minRaiseTo, Math.min(legal.maxRaiseTo, Math.round(x / unit) * unit));
     const presets =
       st.street === 'preflop' && st.currentBet === st.bigBlind
         ? [
-            { label: '2.5 BB', amt: Math.round(2.5 * st.bigBlind) },
-            { label: '3 BB', amt: 3 * st.bigBlind },
-            { label: '4 BB', amt: 4 * st.bigBlind },
-            { label: '5 BB', amt: 5 * st.bigBlind }
+            { label: '2.5 BB', amt: snap(2.5 * st.bigBlind) },
+            { label: '3 BB', amt: snap(3 * st.bigBlind) },
+            { label: '4 BB', amt: snap(4 * st.bigBlind) },
+            { label: '5 BB', amt: snap(5 * st.bigBlind) }
           ]
         : [
-            { label: '⅓ Pot', amt: Math.round(st.pot * 0.33 + st.currentBet) },
-            { label: '½ Pot', amt: Math.round(st.pot * 0.5 + st.currentBet) },
-            { label: '⅔ Pot', amt: Math.round(st.pot * 0.67 + st.currentBet) },
-            { label: 'Pot', amt: Math.round(st.pot + st.currentBet) }
+            { label: '⅓ Pot', amt: snap(st.pot * 0.33 + st.currentBet) },
+            { label: '½ Pot', amt: snap(st.pot * 0.5 + st.currentBet) },
+            { label: '⅔ Pot', amt: snap(st.pot * 0.67 + st.currentBet) },
+            { label: 'Pot', amt: snap(st.pot + st.currentBet) }
           ];
 
     this.el.quickBets.innerHTML = presets
       .map((p) => {
-        const clamped = Math.max(legal.minRaiseTo, Math.min(legal.maxRaiseTo, p.amt));
-        return `<button type="button" class="quick-bet-btn" data-amt="${clamped}">${p.label} (${clamped})</button>`;
+        return `<button type="button" class="quick-bet-btn" data-amt="${p.amt}">${p.label} (${formatMoney(p.amt)})</button>`;
       })
       .join('');
 
     this.el.quickBets.querySelectorAll('.quick-bet-btn').forEach((btn) => {
       btn.addEventListener('click', () => {
-        this.el.betSlider.value = btn.dataset.amt;
-        this.el.betInput.value = btn.dataset.amt;
+        const cents = Number(btn.dataset.amt);
+        this.el.betSlider.value = String(cents);
+        this.el.betInput.value = (cents / 100).toFixed(2);
         this.updateRaiseButtonLabel();
       });
     });
@@ -674,11 +682,12 @@ class PokerTrainerApp {
   updateRaiseButtonLabel() {
     if (!this.tableState) return;
     const legal = getLegalActions(this.tableState, 0);
-    const val = Math.max(legal.minRaiseTo || 0, Math.min(legal.maxRaiseTo || 0, Math.round(Number(this.el.betInput.value) || 0)));
+    const cents = Math.round((Number(this.el.betInput.value) || 0) * 100);
+    const val = Math.max(legal.minRaiseTo || 0, Math.min(legal.maxRaiseTo || 0, cents));
     if (legal.canBet) {
-      this.el.btnRaise.textContent = `Bet ${val}`;
+      this.el.btnRaise.textContent = `Bet ${formatMoney(val)}`;
     } else if (legal.canRaise) {
-      this.el.btnRaise.textContent = `Raise to ${val}`;
+      this.el.btnRaise.textContent = `Raise to ${formatMoney(val)}`;
     }
   }
 
@@ -830,7 +839,7 @@ class PokerTrainerApp {
     const mainPotLine = (st.showdown?.potResults || [])
       .map((r) => {
         const names = r.winnerSeats.map((s) => st.players[s].name).join(' & ');
-        return `${r.name} (${r.amount}): <strong>${escapeHtml(names)}</strong> — ${escapeHtml(r.winningLabel)}`;
+        return `${r.name} (${formatMoney(r.amount)}): <strong>${escapeHtml(names)}</strong> — ${escapeHtml(r.winningLabel)}`;
       })
       .join('<br>');
 
@@ -874,7 +883,7 @@ class PokerTrainerApp {
       <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;">
         <div style="font-size:14px;line-height:1.5;">${mainPotLine}</div>
         <div style="font-family:var(--font-mono);font-weight:800;font-size:16px;color:${net >= 0 ? 'var(--good)' : 'var(--mistake)'};">
-          Your Net: ${net >= 0 ? '+' : ''}${net} chips
+          Your Net: ${formatMoney(net, { signed: true })}
         </div>
       </div>
       ${extraFoldTools}
@@ -1060,7 +1069,7 @@ class PokerTrainerApp {
         <div class="trainer-felt">
           <div class="center-meta">
             <span class="street-pill">${escapeHtml(snap.heroPosition)}</span>
-            <span class="hand-num">Pot: ${snap.pot} · To Call: ${snap.toCall} · Effective: ${snap.effectiveStack}</span>
+            <span class="hand-num">Pot: ${formatMoney(snap.pot)} · To Call: ${formatMoney(snap.toCall)} · Effective: ${formatMoney(snap.effectiveStack)}</span>
           </div>
           <div class="trainer-prompt">${escapeHtml(sc.promptSummary)}</div>
           <div class="trainer-cards-row">
@@ -1070,7 +1079,7 @@ class PokerTrainerApp {
             !sess.feedback
               ? `<div class="trainer-actions">
                   ${snap.toCall > 0 ? '<button class="btn btn-fold" data-pre-act="fold">Fold</button>' : ''}
-                  <button class="btn btn-check-call" data-pre-act="${snap.toCall === 0 ? 'check' : 'call'}">${snap.toCall === 0 ? 'Check' : snap.raisesBefore === 0 ? `Limp (${snap.toCall})` : `Call (${snap.toCall})`}</button>
+                  <button class="btn btn-check-call" data-pre-act="${snap.toCall === 0 ? 'check' : 'call'}">${snap.toCall === 0 ? 'Check' : snap.raisesBefore === 0 ? `Limp (${formatMoney(snap.toCall)})` : `Call (${formatMoney(snap.toCall)})`}</button>
                   <button class="btn btn-raise" data-pre-act="raise">Raise</button>
                 </div>`
               : `<button class="btn btn-raise" id="btn-preflop-next">${sess.completed >= sess.target ? 'View Session Summary' : 'Next Starting Hand →'}</button>`
@@ -1142,7 +1151,7 @@ class PokerTrainerApp {
         <div class="trainer-felt">
           <div class="center-meta">
             <span class="street-pill">${escapeHtml(snap.street.toUpperCase())} · ${escapeHtml(snap.heroPosition)}</span>
-            <span class="hand-num">Pot: ${snap.pot} · To Call: ${snap.toCall} · Opponents: ${snap.activeOpponentCount} · SPR: ${snap.spr}</span>
+            <span class="hand-num">Pot: ${formatMoney(snap.pot)} · To Call: ${formatMoney(snap.toCall)} · Opponents: ${snap.activeOpponentCount} · SPR: ${snap.spr}</span>
           </div>
           <div class="trainer-prompt">${escapeHtml(sc.promptSummary)}</div>
           <div class="trainer-cards-row">
@@ -1233,7 +1242,7 @@ class PokerTrainerApp {
         <div class="trainer-felt">
           <div class="center-meta">
             <span class="street-pill">${escapeHtml(snap.street.toUpperCase())} · ${escapeHtml(snap.heroPosition)}</span>
-            <span class="hand-num">Pot: ${snap.pot} · To Call: ${snap.toCall} · Opponents: ${snap.activeOpponentCount}</span>
+            <span class="hand-num">Pot: ${formatMoney(snap.pot)} · To Call: ${formatMoney(snap.toCall)} · Opponents: ${snap.activeOpponentCount}</span>
           </div>
           <div class="trainer-prompt">
             Replay this spot from a previous hand. Previously you chose <strong>${escapeHtml(item.originalChosen)}</strong>. What is the stronger play here?
@@ -1351,7 +1360,7 @@ class PokerTrainerApp {
         <div class="trainer-felt">
           <div class="center-meta">
             <span class="street-pill">${escapeHtml(snap.street.toUpperCase())} · ${escapeHtml(snap.heroPosition)}</span>
-            <span class="hand-num">Pot: ${snap.pot} · To Call: ${snap.toCall} · Effective Stack: ${snap.effectiveStack}</span>
+            <span class="hand-num">Pot: ${formatMoney(snap.pot)} · To Call: ${formatMoney(snap.toCall)} · Effective Stack: ${formatMoney(snap.effectiveStack)}</span>
           </div>
           <div class="trainer-prompt">${escapeHtml(sc.promptSummary)}</div>
           <div class="trainer-cards-row">
@@ -1406,13 +1415,14 @@ class PokerTrainerApp {
 
   renderTrainerActionButtons(snap, attr) {
     if (snap.toCall === 0) {
+      const betEst = Math.max(snap.bigBlind || 10, Math.round((snap.pot * 0.6) / 5) * 5);
       return `
         <div class="trainer-actions">
           <button class="btn btn-check-call" ${attr}="check">Check</button>
-          <button class="btn btn-raise" ${attr}="${snap.street === 'preflop' ? 'raise' : 'bet'}">${snap.street === 'preflop' ? 'Raise' : `Bet (~${Math.max(2, Math.round(snap.pot * 0.6))})`}</button>
+          <button class="btn btn-raise" ${attr}="${snap.street === 'preflop' ? 'raise' : 'bet'}">${snap.street === 'preflop' ? 'Raise' : `Bet (~${formatMoney(betEst)})`}</button>
         </div>`;
     }
-    const callLabel = snap.street === 'preflop' && snap.raisesBefore === 0 ? `Limp (${snap.toCall})` : `Call (${snap.toCall})`;
+    const callLabel = snap.street === 'preflop' && snap.raisesBefore === 0 ? `Limp (${formatMoney(snap.toCall)})` : `Call (${formatMoney(snap.toCall)})`;
     return `
       <div class="trainer-actions">
         <button class="btn btn-fold" ${attr}="fold">Fold</button>
@@ -1422,6 +1432,7 @@ class PokerTrainerApp {
   }
 
   buildTrainerChoice(snap, act) {
+    const unit = Math.max(1, snap.smallBlind || 5);
     if (act === 'fold') return { type: 'fold', amount: 0, toAmount: 0 };
     if (act === 'check') return { type: 'check', amount: 0, toAmount: 0 };
     if (act === 'call') {
@@ -1429,14 +1440,15 @@ class PokerTrainerApp {
       return { type: isLimp ? 'limp' : 'call', amount: snap.toCall, toAmount: snap.currentBet };
     }
     if (act === 'bet') {
-      const amt = Math.max(snap.bigBlind || 2, Math.round(snap.pot * 0.6));
+      const amt = Math.max(snap.bigBlind || 10, Math.round((snap.pot * 0.6) / unit) * unit);
       return { type: 'bet', amount: amt, toAmount: amt };
     }
     const target =
       snap.street === 'preflop'
-        ? Math.max((3 + (snap.limpersBefore || 0)) * (snap.bigBlind || 2), snap.currentBet * 3)
-        : Math.max(snap.currentBet * 2.5, Math.round(snap.pot * 0.75));
-    return { type: 'raise', amount: Math.round(target), toAmount: Math.round(target) };
+        ? Math.max((3 + (snap.limpersBefore || 0)) * (snap.bigBlind || 10), snap.currentBet * 3)
+        : Math.max(snap.currentBet * 2.5, Math.round((snap.pot * 0.75) / unit) * unit);
+    const snapped = Math.round(target / unit) * unit;
+    return { type: 'raise', amount: snapped, toAmount: snapped };
   }
 
   /* ==========================================================================
@@ -1562,9 +1574,9 @@ class PokerTrainerApp {
   }
 
   saveDraftSettings() {
-    const sb = Math.max(1, Math.round(Number(document.getElementById('set-sb').value) || 1));
-    const bb = Math.max(sb * 2, Math.round(Number(document.getElementById('set-bb').value) || 2));
-    const stack = Math.max(bb * 10, Math.round(Number(document.getElementById('set-stack').value) || 200));
+    const sb = Math.max(1, Math.round((Number(document.getElementById('set-sb').value) || 0.05) * 100));
+    const bb = Math.max(sb * 2, Math.round((Number(document.getElementById('set-bb').value) || 0.10) * 100));
+    const stack = Math.max(bb * 10, Math.round((Number(document.getElementById('set-stack').value) || 10) * 100));
     const speed = document.getElementById('set-speed').value;
     const autoTopUp = document.getElementById('set-autotopup').checked;
 

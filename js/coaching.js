@@ -10,7 +10,7 @@
  * - Source-linked: every recommendation references its supporting strategy articles.
  */
 
-import { getHandNotation, formatCards, getStartingHandCategory } from './deck.js';
+import { getHandNotation, formatCards, formatMoney, getStartingHandCategory } from './deck.js';
 import { classifyMadeHand, analyzeDraws, analyzeBoardTexture } from './evaluator.js';
 import { calculatePotOdds } from './equity.js';
 import { getSources } from './sources.js';
@@ -886,7 +886,7 @@ function evaluatePostflopDecision(snapshot, rangeEquity) {
         snapshot.street === 'flop'
           ? ` Your next-card hit chance is ~${drawNextPct}% (by-river ~${drawRiverPct}% if you see both cards; the Rule of 4 gives ~${Math.round(drawInfo.ruleOf4Or2Approx * 100)}% as an approximation, though calling the flop does NOT guarantee a free river).`
           : ` Your river hit chance is ~${drawNextPct}% (Rule of 2 approximation: ~${Math.round(drawInfo.ruleOf4Or2Approx * 100)}%).`;
-      explanation = `With ${drawInfo.draws.join(' + ')}, calling costs ${snapshot.toCall} to win a final pot of ${potOdds.finalPot} (${potOdds.ratioLabel}, requiring ${neededPct}% equity).${dirtyNote}${ruleNote}${!drawHasDirectOdds && drawHasImpliedOdds ? ' While direct next-card odds fall slightly short, deep stacks and loose opponents who pay off completed draws provide implied odds to justify calling.' : ''}`;
+      explanation = `With ${drawInfo.draws.join(' + ')}, calling costs ${formatMoney(snapshot.toCall)} to win a final pot of ${formatMoney(potOdds.finalPot)} (${potOdds.ratioLabel}, requiring ${neededPct}% equity).${dirtyNote}${ruleNote}${!drawHasDirectOdds && drawHasImpliedOdds ? ' While direct next-card odds fall slightly short, deep stacks and loose opponents who pay off completed draws provide implied odds to justify calling.' : ''}`;
       sources = ['pot_odds_pokerstars', 'outs_pokerstars'];
     }
     // 5. Marginal / weak hands & insufficient draws -> Fold!
@@ -903,7 +903,7 @@ function evaluatePostflopDecision(snapshot, rangeEquity) {
           drawInfo.dirtyOuts > 0
             ? ` Even worse, ${drawInfo.dirtyOuts} of your ${drawInfo.totalOuts} outs are dirty (${drawInfo.dirtyOutCards[0]?.reason}), leaving ~${drawInfo.cleanOuts} clean outs.`
             : '';
-        explanation = `Calling ${snapshot.toCall} into a final pot of ${potOdds.finalPot} requires ${neededPct}% equity, but your ${drawInfo.draws.join(' + ')} only completes on the next card ~${drawNextPct}% of the time.${dirtyNote} Chasing draws at bad prices is a major long-term leak—even on the hands where you happen to get lucky.`;
+        explanation = `Calling ${formatMoney(snapshot.toCall)} into a final pot of ${formatMoney(potOdds.finalPot)} requires ${neededPct}% equity, but your ${drawInfo.draws.join(' + ')} only completes on the next card ~${drawNextPct}% of the time.${dirtyNote} Chasing draws at bad prices is a major long-term leak—even on the hands where you happen to get lucky.`;
         sources = ['pot_odds_pokerstars', 'outs_pokerstars'];
       } else {
         principle = 'Fold weak pairs and missed hands when facing aggression';
@@ -1030,28 +1030,28 @@ function formatChosenAction(action) {
   switch (action.type) {
     case 'fold': return 'Fold';
     case 'check': return 'Check';
-    case 'limp': return `Limp (${action.amount})`;
-    case 'call': return `Call (${action.amount})`;
-    case 'bet': return `Bet ${action.toAmount}`;
-    case 'raise': return `Raise to ${action.toAmount}`;
-    case 'reraise': return `Reraise to ${action.toAmount}`;
+    case 'limp': return `Limp (${formatMoney(action.amount)})`;
+    case 'call': return `Call (${formatMoney(action.amount)})`;
+    case 'bet': return `Bet ${formatMoney(action.toAmount)}`;
+    case 'raise': return `Raise to ${formatMoney(action.toAmount)}`;
+    case 'reraise': return `Reraise to ${formatMoney(action.toAmount)}`;
     case 'allin_bet':
-    case 'allin_raise': return `All-In (${action.toAmount})`;
+    case 'allin_raise': return `All-In (${formatMoney(action.toAmount)})`;
     default: return action.type;
   }
 }
 
 function formatRecommendedAction(action, sizeBB, bb) {
   if (action === 'raise' && sizeBB) {
-    return `Raise (~${Math.round(sizeBB * bb)} / ${sizeBB} BB)`;
+    return `Raise (~${formatMoney(Math.round(sizeBB * bb))} / ${sizeBB} BB)`;
   }
   return capitalize(action);
 }
 
 function formatPostflopRec(action, sizeFrac, pot) {
   if (action === 'bet' && sizeFrac && pot > 0) {
-    const chips = Math.max(1, Math.round(pot * sizeFrac));
-    return `Bet (~${chips}, ${Math.round(sizeFrac * 100)}% pot)`;
+    const cents = Math.max(5, Math.round((pot * sizeFrac) / 5) * 5);
+    return `Bet (~${formatMoney(cents)}, ${Math.round(sizeFrac * 100)}% pot)`;
   }
   return capitalize(action);
 }

@@ -5,7 +5,7 @@
  * decision snapshots for post-hand coaching.
  */
 
-import { createShuffledDeck, formatCards } from './deck.js';
+import { createShuffledDeck, formatCards, formatMoney } from './deck.js';
 import { calculateSidePots, resolveShowdown } from './pots.js';
 
 export const STREETS = ['preflop', 'flop', 'turn', 'river', 'showdown'];
@@ -40,9 +40,9 @@ export function assignPositions(activeSeats, buttonSeat, totalSeats = 6) {
 
 export function createTableState({
   players,
-  smallBlind = 1,
-  bigBlind = 2,
-  startingStack = 200,
+  smallBlind = 5,
+  bigBlind = 10,
+  startingStack = 1000,
   buttonSeat = 0,
   handNumber = 0
 }) {
@@ -159,7 +159,7 @@ export function startNewHand(table, { rng = null, autoTopUp = true, forcedDeck =
     p.currentBet += posted;
     p.totalBet += posted;
     if (p.stack === 0) p.allIn = true;
-    p.lastAction = { type, amount: posted, label: `${type === 'sb' ? 'SB' : 'BB'} ${posted}` };
+    p.lastAction = { type, amount: posted, label: `${type === 'sb' ? 'SB' : 'BB'} ${formatMoney(posted)}` };
     actions.push({
       street: 'preflop',
       seat,
@@ -478,7 +478,7 @@ export function applyAction(state, { type, amount = 0 }) {
     p.lastAction = {
       type: semanticType,
       amount: paid,
-      label: p.allIn ? `All-In ${p.currentBet}` : isLimp ? `Limp ${paid}` : `Call ${paid}`
+      label: p.allIn ? `All-In ${formatMoney(p.currentBet)}` : isLimp ? `Limp ${formatMoney(paid)}` : `Call ${formatMoney(paid)}`
     };
     actionRecord = {
       street: state.street,
@@ -515,7 +515,7 @@ export function applyAction(state, { type, amount = 0 }) {
       if (p.stack === 0) p.allIn = true;
       p.hasActedThisStreet = true;
       p.actedSinceFullRaise = true;
-      p.lastAction = { type: 'call', amount: paid, label: p.allIn ? `All-In ${p.currentBet}` : `Call ${paid}` };
+      p.lastAction = { type: 'call', amount: paid, label: p.allIn ? `All-In ${formatMoney(p.currentBet)}` : `Call ${formatMoney(paid)}` };
       actionRecord = {
         street: state.street,
         seat,
@@ -575,12 +575,12 @@ export function applyAction(state, { type, amount = 0 }) {
       }
 
       const label = p.allIn
-        ? `All-In ${targetTotal}`
+        ? `All-In ${formatMoney(targetTotal)}`
         : wasUnopenedPostflop
-          ? `Bet ${targetTotal}`
+          ? `Bet ${formatMoney(targetTotal)}`
           : priorRaisesOnStreet > 0
-            ? `Reraise ${targetTotal}`
-            : `Raise ${targetTotal}`;
+            ? `Reraise ${formatMoney(targetTotal)}`
+            : `Raise ${formatMoney(targetTotal)}`;
 
       p.lastAction = { type: semanticType, amount: paid, toAmount: targetTotal, label };
       actionRecord = {
@@ -754,17 +754,17 @@ export function formatActionLog(state) {
   return state.actions.map((a) => {
     let text = `${a.name} (${a.position}) `;
     switch (a.type) {
-      case 'sb': text += `posts SB ${a.amount}`; break;
-      case 'bb': text += `posts BB ${a.amount}`; break;
+      case 'sb': text += `posts SB ${formatMoney(a.amount)}`; break;
+      case 'bb': text += `posts BB ${formatMoney(a.amount)}`; break;
       case 'fold': text += 'folds'; break;
       case 'check': text += 'checks'; break;
-      case 'limp': text += `limps ${a.amount}`; break;
-      case 'call': text += `calls ${a.amount}`; break;
-      case 'bet': text += `bets ${a.toAmount}`; break;
-      case 'raise': text += `raises to ${a.toAmount}`; break;
-      case 'reraise': text += `reraises to ${a.toAmount}`; break;
+      case 'limp': text += `limps ${formatMoney(a.amount)}`; break;
+      case 'call': text += `calls ${formatMoney(a.amount)}`; break;
+      case 'bet': text += `bets ${formatMoney(a.toAmount)}`; break;
+      case 'raise': text += `raises to ${formatMoney(a.toAmount)}`; break;
+      case 'reraise': text += `reraises to ${formatMoney(a.toAmount)}`; break;
       case 'allin_bet':
-      case 'allin_raise': text += `moves all-in to ${a.toAmount}`; break;
+      case 'allin_raise': text += `moves all-in to ${formatMoney(a.toAmount)}`; break;
       default: text += a.type;
     }
     if (a.isAllIn && !text.includes('all-in')) text += ' (All-In)';

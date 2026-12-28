@@ -8,13 +8,13 @@ import { TABLE_PRESETS } from './opponents.js';
 import { createInitialStatsState, createEmptyBucket } from './stats.js';
 
 export const STORAGE_KEY = 'holdem-coach-state-v1';
-const PROFILE_TUNING_VERSION = 2;
+const PROFILE_TUNING_VERSION = 3;
 
 export function createDefaultSettings() {
   return {
-    smallBlind: 1,
-    bigBlind: 2,
-    startingStack: 200,
+    smallBlind: 5,       // $0.05 (stored in integer cents)
+    bigBlind: 10,        // $0.10
+    startingStack: 1000, // $10.00 (100 BB)
     animationSpeed: 'normal', // 'normal' | 'fast' | 'instant'
     presetId: 'casual_home',
     profileTuningVersion: PROFILE_TUNING_VERSION,
@@ -58,11 +58,13 @@ export function loadPersistedState(customStorage = null) {
     const parsed = JSON.parse(raw);
     if (!parsed || typeof parsed !== 'object') return defaults;
 
+    const prevVersion = parsed.settings?.profileTuningVersion || 1;
+    const migratedToCents = prevVersion < 3;
     const presetId = parsed.settings?.presetId || defaults.settings.presetId;
     const needsProfileUpgrade =
       presetId !== 'custom' &&
       TABLE_PRESETS[presetId] &&
-      (parsed.settings?.profileTuningVersion || 1) < PROFILE_TUNING_VERSION;
+      prevVersion < PROFILE_TUNING_VERSION;
 
     let loadedOpponents =
       Array.isArray(parsed.settings?.opponents) && parsed.settings.opponents.length === 5
@@ -78,7 +80,9 @@ export function loadPersistedState(customStorage = null) {
       }));
     }
 
+    // If upgrading from legacy 1/2 chip units to $0.05/$0.10 cents, start a fresh $10 table
     let activeGame =
+      !migratedToCents &&
       parsed.activeGame &&
       parsed.activeGame.tableState &&
       Array.isArray(parsed.activeGame.tableState.players) &&
@@ -93,14 +97,21 @@ export function loadPersistedState(customStorage = null) {
       }
     }
 
+    const mergedSettings = {
+      ...defaults.settings,
+      ...(parsed.settings || {}),
+      profileTuningVersion: PROFILE_TUNING_VERSION,
+      opponents: loadedOpponents
+    };
+    if (migratedToCents) {
+      mergedSettings.smallBlind = defaults.settings.smallBlind;
+      mergedSettings.bigBlind = defaults.settings.bigBlind;
+      mergedSettings.startingStack = defaults.settings.startingStack;
+    }
+
     return {
       version: 1,
-      settings: {
-        ...defaults.settings,
-        ...(parsed.settings || {}),
-        profileTuningVersion: PROFILE_TUNING_VERSION,
-        opponents: loadedOpponents
-      },
+      settings: mergedSettings,
       stats: {
         session: { ...createEmptyBucket(), ...(parsed.stats?.session || {}) },
         lifetime: { ...createEmptyBucket(), ...(parsed.stats?.lifetime || {}) },

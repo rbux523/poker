@@ -151,13 +151,13 @@ export const DRAWING_ODDS_REF = [
 ];
 
 export const POT_ODDS_REF = [
-  { betPct: '25% Pot', example: '25 into 100', finalPot: '150', ratio: '5.0 : 1', reqEquity: '16.7%' },
-  { betPct: '33% Pot (⅓)', example: '33 into 100', finalPot: '166', ratio: '4.0 : 1', reqEquity: '20.0%' },
-  { betPct: '50% Pot (½)', example: '50 into 100', finalPot: '200', ratio: '3.0 : 1', reqEquity: '25.0%' },
-  { betPct: '67% Pot (⅔)', example: '67 into 100', finalPot: '234', ratio: '2.5 : 1', reqEquity: '28.6%' },
-  { betPct: '75% Pot (¾)', example: '75 into 100', finalPot: '250', ratio: '2.3 : 1', reqEquity: '30.0%' },
-  { betPct: '100% Pot (Full)', example: '100 into 100', finalPot: '300', ratio: '2.0 : 1', reqEquity: '33.3%' },
-  { betPct: '150% Pot (Overbet)', example: '150 into 100', finalPot: '400', ratio: '1.7 : 1', reqEquity: '37.5%' }
+  { betPct: '25% Pot', example: '$0.25 into $1.00', finalPot: '$1.50', ratio: '5.0 : 1', reqEquity: '16.7%' },
+  { betPct: '33% Pot (⅓)', example: '$0.35 into $1.00', finalPot: '$1.70', ratio: '4.0 : 1', reqEquity: '20.0%' },
+  { betPct: '50% Pot (½)', example: '$0.50 into $1.00', finalPot: '$2.00', ratio: '3.0 : 1', reqEquity: '25.0%' },
+  { betPct: '67% Pot (⅔)', example: '$0.65 into $1.00', finalPot: '$2.30', ratio: '2.5 : 1', reqEquity: '28.6%' },
+  { betPct: '75% Pot (¾)', example: '$0.75 into $1.00', finalPot: '$2.50', ratio: '2.3 : 1', reqEquity: '30.0%' },
+  { betPct: '100% Pot (Full)', example: '$1.00 into $1.00', finalPot: '$3.00', ratio: '2.0 : 1', reqEquity: '33.3%' },
+  { betPct: '150% Pot (Overbet)', example: '$1.50 into $1.00', finalPot: '$4.00', ratio: '1.7 : 1', reqEquity: '37.5%' }
 ];
 
 export const POSTFLOP_GUIDELINES_REF = [

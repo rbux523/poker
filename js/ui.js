@@ -3,7 +3,7 @@
  * trainers, statistics dashboard, interactive 13x13 reference charts, and settings modal.
  */
 
-import { RANK_CHARS, SUIT_SYMBOLS, formatCards } from './deck.js';
+import { RANK_CHARS, SUIT_SYMBOLS, formatCards, formatMoney } from './deck.js';
 import { calculateSidePots } from './pots.js';
 import { summarizeStats } from './stats.js';
 import { TRAIT_METADATA, TABLE_PRESETS } from './opponents.js';
@@ -27,18 +27,24 @@ export function escapeHtml(str) {
 }
 
 /**
- * Breaks a chip amount into doubling denominations relative to smallBlind:
- * Red = 1x SB, Blue = 2x SB (BB), Green = 4x SB, Yellow = 8x SB, Black = 16x SB.
+ * Breaks an integer-cent amount into home-game chip denominations relative to smallBlind:
+ * Default (SB = 5¢): Red = 5¢, Blue = 10¢, Green = 25¢, Yellow = 50¢, Black = $1.00
+ * (scales cleanly via standard 1 : 2 : 5 : 10 : 20 casino ratios for custom blinds).
  */
-export function breakdownChips(amount, smallBlind = 1) {
-  const unit = Math.max(1, Math.round(Number(smallBlind) || 1));
-  const denoms = [
-    { color: 'black', value: unit * 16, label: 'Black' },
-    { color: 'yellow', value: unit * 8, label: 'Yellow' },
-    { color: 'green', value: unit * 4, label: 'Green' },
+export function getChipDenominations(smallBlind = 5) {
+  const unit = Math.max(1, Math.round(Number(smallBlind) || 5));
+  return [
+    { color: 'black', value: unit * 20, label: 'Black' },
+    { color: 'yellow', value: unit * 10, label: 'Yellow' },
+    { color: 'green', value: unit * 5, label: 'Green' },
     { color: 'blue', value: unit * 2, label: 'Blue' },
     { color: 'red', value: unit * 1, label: 'Red' }
   ];
+}
+
+export function breakdownChips(amount, smallBlind = 5) {
+  const denoms = getChipDenominations(smallBlind);
+  const unit = denoms[denoms.length - 1].value;
   let rem = Math.max(0, Math.round(Number(amount) || 0));
   const stacks = [];
   for (const d of denoms) {
@@ -58,18 +64,12 @@ export function breakdownChips(amount, smallBlind = 1) {
 
 /**
  * Accumulates the actual physical chips played across a list of actions
- * (e.g., SB 1 Red + BB 1 Blue + 2 limps of 1 Blue each = 3 Blue + 1 Red,
- * rather than making change into 1 Green + 1 Blue + 1 Red).
+ * (e.g., SB 1 Red (5¢) + BB 1 Blue (10¢) + 2 limps of 1 Blue (10¢) each = 3 Blue + 1 Red,
+ * rather than making change into 1 Green + 1 Blue).
  */
-export function collectPlayedChips(actions = [], smallBlind = 1) {
-  const unit = Math.max(1, Math.round(Number(smallBlind) || 1));
-  const order = [
-    { color: 'black', value: unit * 16, label: 'Black', count: 0 },
-    { color: 'yellow', value: unit * 8, label: 'Yellow', count: 0 },
-    { color: 'green', value: unit * 4, label: 'Green', count: 0 },
-    { color: 'blue', value: unit * 2, label: 'Blue', count: 0 },
-    { color: 'red', value: unit * 1, label: 'Red', count: 0 }
-  ];
+export function collectPlayedChips(actions = [], smallBlind = 5) {
+  const order = getChipDenominations(smallBlind).map((d) => ({ ...d, count: 0 }));
+  const unit = order[order.length - 1].value;
   const byColor = Object.fromEntries(order.map((d) => [d.color, d]));
 
   for (const act of actions) {
@@ -98,7 +98,7 @@ export function renderChipCountsHtml(stacks, { compact = false, maxPerCol = 6, m
       for (let i = 0; i < h; i++) {
         discs.push(`<span class="chip-disc chip-${s.color}"></span>`);
       }
-      cols.push(`<span class="chip-col" title="${s.count}× ${s.label} (${s.value})">${discs.join('')}</span>`);
+      cols.push(`<span class="chip-col" title="${s.count}× ${s.label} (${formatMoney(s.value)})">${discs.join('')}</span>`);
     }
   }
   return `<div class="chip-stack${compact ? ' compact' : ''}">${cols.join('')}</div>`;
@@ -107,7 +107,7 @@ export function renderChipCountsHtml(stacks, { compact = false, maxPerCol = 6, m
 /**
  * Renders tactile stacked chip columns for a single chip amount.
  */
-export function renderChipStackHtml(amount, smallBlind = 1, { compact = false, maxPerCol = 6 } = {}) {
+export function renderChipStackHtml(amount, smallBlind = 5, { compact = false, maxPerCol = 6 } = {}) {
   if (!amount || amount <= 0) return '';
   return renderChipCountsHtml(breakdownChips(amount, smallBlind), { compact, maxPerCol });
 }
@@ -124,20 +124,13 @@ export function renderPotChipsHtml(state, { compact = false, maxPerCol = 6 } = {
   return renderChipCountsHtml(played, { compact, maxPerCol, maxColsPerColor: 3 });
 }
 
-export function renderChipLegend(container, smallBlind = 1) {
+export function renderChipLegend(container, smallBlind = 5) {
   if (!container) return;
-  const u = Math.max(1, Math.round(Number(smallBlind) || 1));
-  const items = [
-    { color: 'red', val: u },
-    { color: 'blue', val: u * 2 },
-    { color: 'green', val: u * 4 },
-    { color: 'yellow', val: u * 8 },
-    { color: 'black', val: u * 16 }
-  ];
+  const items = getChipDenominations(smallBlind).slice().reverse();
   container.innerHTML = items
     .map(
       (i) =>
-        `<span class="chip-legend-item"><span class="chip-dot chip-${i.color}"></span>${i.val}</span>`
+        `<span class="chip-legend-item"><span class="chip-dot chip-${i.color}"></span>${formatMoney(i.value, { compactChip: true })}</span>`
     )
     .join('');
 }
@@ -221,9 +214,9 @@ export function renderTableSeats(container, state, { revealShowdownCards = false
         : breakdownChips(p.currentBet, state.smallBlind);
       const betChipsHtml =
         p.currentBet > 0
-          ? `<div class="seat-bet-chips" aria-label="${escapeHtml(p.name)} bet ${p.currentBet}">
+          ? `<div class="seat-bet-chips" aria-label="${escapeHtml(p.name)} bet ${formatMoney(p.currentBet)}">
                ${renderChipCountsHtml(seatChips, { compact: true, maxPerCol: 5, maxColsPerColor: 2 })}
-               <span class="seat-bet-amt">${p.currentBet}</span>
+               <span class="seat-bet-amt">${formatMoney(p.currentBet)}</span>
              </div>`
           : '';
 
@@ -240,7 +233,7 @@ export function renderTableSeats(container, state, { revealShowdownCards = false
                   <span class="seat-pos ${posClass}">${escapeHtml(p.position)}</span>
                 </div>
                 <div class="seat-meta">
-                  <span class="seat-stack">${p.stack}</span>
+                  <span class="seat-stack">${formatMoney(p.stack)}</span>
                   <span class="seat-style">${escapeHtml(p.isHuman ? (p.characterName || 'You') : p.archetype)}</span>
                 </div>
               </div>
@@ -281,7 +274,7 @@ export function renderSidePots(container, state) {
     return;
   }
   container.innerHTML = pots
-    .map((p) => `<span class="side-pot-chip">${escapeHtml(p.name)}: ${p.amount}</span>`)
+    .map((p) => `<span class="side-pot-chip">${escapeHtml(p.name)}: ${formatMoney(p.amount)}</span>`)
     .join('');
 }
 
@@ -298,9 +291,9 @@ export function renderDecisionCardHtml(review, { showActualEquityNote = null } =
 
   const mathChips = [];
   mathChips.push(`<span class="math-chip">Position: <strong>${escapeHtml(review.heroPosition)}</strong></span>`);
-  mathChips.push(`<span class="math-chip">Pot: <strong>${review.pot}</strong></span>`);
+  mathChips.push(`<span class="math-chip">Pot: <strong>${formatMoney(review.pot)}</strong></span>`);
   if (review.toCall > 0) {
-    mathChips.push(`<span class="math-chip">To Call: <strong>${review.toCall}</strong></span>`);
+    mathChips.push(`<span class="math-chip">To Call: <strong>${formatMoney(review.toCall)}</strong></span>`);
     if (review.stats?.potOdds) {
       mathChips.push(`<span class="math-chip">Pot Odds: <strong>${review.stats.potOdds.ratioLabel}</strong> (Need <strong>${review.stats.potOdds.requiredEquityPct}%</strong>)</span>`);
     }
@@ -453,7 +446,7 @@ export function renderStatsView(container, statsState, scope = 'session') {
         <div class="kpi-card"><div class="kpi-label">VPIP / PFR</div><div class="kpi-val">${s.vpipPct}% / ${s.pfrPct}%</div><div class="kpi-sub">Flops seen: ${s.flopsSeenPct}%</div></div>
         <div class="kpi-card"><div class="kpi-label">Preflop Fold Rate</div><div class="kpi-val">${s.actualPreflopFoldPct}%</div><div class="kpi-sub">Rec for your spots: ${s.recommendedPreflopFoldPct}%</div></div>
         <div class="kpi-card"><div class="kpi-label">Preflop Limps / Raises</div><div class="kpi-val">${s.preflopLimps} / ${s.preflopRaises}</div><div class="kpi-sub">Folds: ${s.preflopFolds}</div></div>
-        <div class="kpi-card"><div class="kpi-label">Net Virtual Chips</div><div class="kpi-val ${s.netChips >= 0 ? 'pos' : 'neg'}">${s.netChips >= 0 ? '+' : ''}${s.netChips}</div><div class="kpi-sub">Separate from decision quality</div></div>
+        <div class="kpi-card"><div class="kpi-label">Net Virtual Chips</div><div class="kpi-val ${s.netChips >= 0 ? 'pos' : 'neg'}">${formatMoney(s.netChips, { signed: true })}</div><div class="kpi-sub">Separate from decision quality</div></div>
       </div>
 
       <div class="card-box" style="display:flex;flex-direction:column;gap:10px;">
@@ -686,16 +679,16 @@ export function renderSettingsModal(container, draftSettings) {
   container.innerHTML = `
     <div class="settings-grid">
       <div class="field-group">
-        <label for="set-sb">Small Blind</label>
-        <input type="number" id="set-sb" min="1" max="500" value="${draftSettings.smallBlind}">
+        <label for="set-sb">Small Blind ($)</label>
+        <input type="number" id="set-sb" min="0.01" max="50" step="0.05" value="${(draftSettings.smallBlind / 100).toFixed(2)}">
       </div>
       <div class="field-group">
-        <label for="set-bb">Big Blind</label>
-        <input type="number" id="set-bb" min="2" max="1000" value="${draftSettings.bigBlind}">
+        <label for="set-bb">Big Blind ($)</label>
+        <input type="number" id="set-bb" min="0.02" max="100" step="0.05" value="${(draftSettings.bigBlind / 100).toFixed(2)}">
       </div>
       <div class="field-group">
-        <label for="set-stack">Starting Stack (Default 100 BB)</label>
-        <input type="number" id="set-stack" min="20" max="50000" step="10" value="${draftSettings.startingStack}">
+        <label for="set-stack">Starting Stack ($ — Default 100 BB)</label>
+        <input type="number" id="set-stack" min="1" max="5000" step="1" value="${(draftSettings.startingStack / 100).toFixed(2)}">
       </div>
       <div class="field-group">
         <label for="set-speed">Animation Speed</label>
@@ -735,13 +728,13 @@ export function renderActionSummaryLine(state) {
   const verbMap = {
     fold: 'folded',
     check: 'checked',
-    limp: `limped (${last.amount})`,
-    call: `called ${last.amount}`,
-    bet: `bet ${last.toAmount}`,
-    raise: `raised to ${last.toAmount}`,
-    reraise: `reraised to ${last.toAmount}`,
-    allin_bet: `moved all-in (${last.toAmount})`,
-    allin_raise: `moved all-in to ${last.toAmount}`
+    limp: `limped (${formatMoney(last.amount)})`,
+    call: `called ${formatMoney(last.amount)}`,
+    bet: `bet ${formatMoney(last.toAmount)}`,
+    raise: `raised to ${formatMoney(last.toAmount)}`,
+    reraise: `reraised to ${formatMoney(last.toAmount)}`,
+    allin_bet: `moved all-in (${formatMoney(last.toAmount)})`,
+    allin_raise: `moved all-in to ${formatMoney(last.toAmount)}`
   };
   return `${last.name} (${last.position}) ${verbMap[last.type] || last.type}.`;
 }
@@ -749,7 +742,7 @@ export function renderActionSummaryLine(state) {
 export function formatHandRevealLine(player, evalRes, payout) {
   const cards = formatCards(player.holeCards);
   const label = evalRes ? ` — ${evalRes.label}` : '';
-  const won = payout > 0 ? ` (+${payout} pot)` : '';
+  const won = payout > 0 ? ` (+${formatMoney(payout)} pot)` : '';
   return `${player.name} (${player.position}): ${cards}${label}${won}`;
 }
 
@@ -773,7 +766,7 @@ export function buildAiHandSummary(state, {
   const lines = [];
 
   lines.push(
-    `I am practicing ${state.players.length}-handed No-Limit Texas Hold'em for a casual, loose-passive home game (${presetName} preset, blinds ${state.smallBlind}/${state.bigBlind}).`
+    `I am practicing ${state.players.length}-handed No-Limit Texas Hold'em for a casual, loose-passive home game (${presetName} preset, blinds ${formatMoney(state.smallBlind)}/${formatMoney(state.bigBlind)}, starting stack ${formatMoney(state.startingStack)}).`
   );
   lines.push(
     isFinished
@@ -784,8 +777,8 @@ export function buildAiHandSummary(state, {
 
   // Table & Player Profiles
   lines.push(`## Hand #${state.handNumber} Setup`);
-  lines.push(`- Blinds: ${state.smallBlind} / ${state.bigBlind} | Street: ${state.street.toUpperCase()} | Current Pot: ${state.pot}`);
-  lines.push(`- Your seat: **You (${hero.position})** | Hole cards: **${formatCards(hero.holeCards)}** | Current stack: ${hero.stack}`);
+  lines.push(`- Blinds: ${formatMoney(state.smallBlind)} / ${formatMoney(state.bigBlind)} | Street: ${state.street.toUpperCase()} | Current Pot: ${formatMoney(state.pot)}`);
+  lines.push(`- Your seat: **You (${hero.position})** | Hole cards: **${formatCards(hero.holeCards)}** | Current stack: ${formatMoney(hero.stack)}`);
   lines.push('- Opponents:');
   for (const p of state.players) {
     if (p.isHuman) continue;
@@ -793,7 +786,7 @@ export function buildAiHandSummary(state, {
     const statsStr = pr.vpip !== undefined
       ? `VPIP ${Math.round(pr.vpip * 100)}%, PFR ${Math.round(pr.pfr * 100)}%, Limp ${Math.round(pr.limpFreq * 100)}%, Weak-pair call ${Math.round(pr.weakPairCall * 100)}%, Draw chase ${Math.round(pr.drawChase * 100)}%`
       : p.archetype;
-    lines.push(`  - ${p.name} (${p.position}, ${p.archetype} — ${statsStr}) | Stack: ${p.stack}`);
+    lines.push(`  - ${p.name} (${p.position}, ${p.archetype} — ${statsStr}) | Stack: ${formatMoney(p.stack)}`);
   }
   lines.push('');
 
@@ -828,9 +821,9 @@ export function buildAiHandSummary(state, {
     lines.push('## Result & Showdown');
     for (const potRes of state.showdown.potResults || []) {
       const winners = potRes.winnerSeats.map((s) => state.players[s].name).join(' & ');
-      lines.push(`- ${potRes.name} (${potRes.amount}): Won by ${winners} (${potRes.winningLabel})`);
+      lines.push(`- ${potRes.name} (${formatMoney(potRes.amount)}): Won by ${winners} (${potRes.winningLabel})`);
     }
-    lines.push(`- Your net chips: ${net >= 0 ? '+' : ''}${net}`);
+    lines.push(`- Your net: ${formatMoney(net, { signed: true })}`);
 
     const revealed = state.players.filter(
       (p) =>
@@ -852,7 +845,7 @@ export function buildAiHandSummary(state, {
     reviews.forEach((rev, idx) => {
       const eq = equityMap[rev.decisionIndex] || rev.stats?.rangeEquity;
       const boardTxt = rev.board?.length ? formatCards(rev.board) : 'Preflop';
-      lines.push(`${idx + 1}. **${rev.street.toUpperCase()} (${rev.heroPosition})** — Board: ${boardTxt} | Pot: ${rev.pot} | To Call: ${rev.toCall}`);
+      lines.push(`${idx + 1}. **${rev.street.toUpperCase()} (${rev.heroPosition})** — Board: ${boardTxt} | Pot: ${formatMoney(rev.pot)} | To Call: ${formatMoney(rev.toCall)}`);
       lines.push(`   - My decision: **${rev.chosenLabel}**`);
       lines.push(`   - App coach assessment: **${rev.assessmentMeta?.label || rev.assessment}** (Recommended: ${rev.recommendedLabel}${rev.acceptableLabels?.length ? `; Alternatives: ${rev.acceptableLabels.join(', ')}` : ''})`);
       if (rev.madeHand) lines.push(`   - Hand / Draws: ${rev.madeHand}${rev.draws?.length ? ` + ${rev.draws.join(', ')}` : ''}`);

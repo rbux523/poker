@@ -332,7 +332,7 @@ function choosePreflopAction(view, me, holeCards, legal, prof, rng) {
     // Big Blind option: check for free or raise strong hands over limpers
     if (legal.canCheck) {
       if (legal.canRaise && topPct <= raiseCutoff * (limps.length >= 2 ? 0.75 : 0.9) && roll < 0.75) {
-        const size = clampRaise(Math.round((3 + Math.min(3, limps.length)) * view.bigBlind), legal);
+        const size = clampRaise(Math.round((3 + Math.min(3, limps.length)) * view.bigBlind), legal, view.smallBlind);
         return { type: 'raise', amount: size };
       }
       return { type: 'check' };
@@ -345,7 +345,7 @@ function choosePreflopAction(view, me, holeCards, legal, prof, rng) {
       const mult = limps.length > 0
         ? 3 + Math.min(3, limps.length)
         : 2.5 + (randomFloat(rng) < 0.45 ? 0.5 : 0);
-      const target = clampRaise(Math.round(mult * view.bigBlind), legal);
+      const target = clampRaise(Math.round(mult * view.bigBlind), legal, view.smallBlind);
       return { type: 'raise', amount: target };
     }
 
@@ -359,7 +359,7 @@ function choosePreflopAction(view, me, holeCards, legal, prof, rng) {
       // Tight-aggressive players (very low limpFreq) prefer raising or folding over open-limping
       if (prof.limpFreq < 0.08 && limps.length === 0) {
         if (legal.canRaise && topPct <= raiseCutoff + 0.06) {
-          return { type: 'raise', amount: clampRaise(Math.round(2.5 * view.bigBlind), legal) };
+          return { type: 'raise', amount: clampRaise(Math.round(2.5 * view.bigBlind), legal, view.smallBlind) };
         }
         return { type: 'fold' };
       }
@@ -387,7 +387,7 @@ function choosePreflopAction(view, me, holeCards, legal, prof, rng) {
     : clamp(0.03 + prof.pfr * 0.28 + posAdj * 0.15 - sizePenalty * 0.3, 0.025, 0.14);
 
   if (legal.canRaise && topPct <= threeBetCutoff && roll < 0.72 + prof.pfr * 0.5) {
-    const target = clampRaise(Math.round(view.currentBet * (facingReraise ? 2.4 : 2.8)), legal);
+    const target = clampRaise(Math.round(view.currentBet * (facingReraise ? 2.4 : 2.8)), legal, view.smallBlind);
     return { type: 'raise', amount: target };
   }
 
@@ -462,7 +462,7 @@ function choosePostflopAction(view, me, holeCards, legal, prof, rng) {
       const betChance = strength >= 82 ? 0.78 + prof.postflopAggression * 0.2 : 0.42 + prof.postflopAggression * 0.55;
       if (roll < betChance) {
         const frac = strength >= 82 ? 0.65 : tex.wetness === 'wet' ? 0.6 : 0.45;
-        const size = clampRaise(Math.max(view.bigBlind, Math.round(view.pot * frac)), legal);
+        const size = clampRaise(Math.max(view.bigBlind, Math.round(view.pot * frac)), legal, view.smallBlind);
         return { type: 'bet', amount: size };
       }
     }
@@ -472,7 +472,7 @@ function choosePostflopAction(view, me, holeCards, legal, prof, rng) {
     const canPureBluff = activeOpps <= 2 && roll < prof.bluffFreq * (view.street === 'river' ? 0.75 : 0.9);
     if (legal.canBet && (canSemiBluff || canPureBluff)) {
       const frac = canSemiBluff ? 0.55 : 0.5;
-      const size = clampRaise(Math.max(view.bigBlind, Math.round(view.pot * frac)), legal);
+      const size = clampRaise(Math.max(view.bigBlind, Math.round(view.pot * frac)), legal, view.smallBlind);
       return { type: 'bet', amount: size };
     }
 
@@ -486,11 +486,11 @@ function choosePostflopAction(view, me, holeCards, legal, prof, rng) {
   // Raise for value with monsters / very strong hands (rarely bluff-raise for passive bots)
   const raiseThresh = clamp(86 - prof.postflopAggression * 14, 74, 88);
   if (legal.canRaise && strength + noise >= raiseThresh && roll < 0.35 + prof.postflopAggression * 0.55) {
-    const target = clampRaise(Math.round(view.currentBet * 2.5 + view.pot * 0.25), legal);
+    const target = clampRaise(Math.round(view.currentBet * 2.5 + view.pot * 0.25), legal, view.smallBlind);
     return { type: 'raise', amount: target };
   }
   if (legal.canRaise && drawInfo.hasComboDraw && roll < prof.postflopAggression * 0.35) {
-    const target = clampRaise(Math.round(view.currentBet * 2.4), legal);
+    const target = clampRaise(Math.round(view.currentBet * 2.4), legal, view.smallBlind);
     return { type: 'raise', amount: target };
   }
 
@@ -544,10 +544,12 @@ function choosePostflopAction(view, me, holeCards, legal, prof, rng) {
   return { type: 'fold' };
 }
 
-function clampRaise(target, legal) {
+function clampRaise(target, legal, step = 1) {
   const minR = legal.minRaiseTo;
   const maxR = legal.maxRaiseTo;
-  if (target <= minR) return minR;
-  if (target >= maxR) return maxR;
-  return Math.round(target);
+  const unit = Math.max(1, Math.round(step || 1));
+  const snapped = Math.round(target / unit) * unit;
+  if (snapped <= minR) return minR;
+  if (snapped >= maxR) return maxR;
+  return snapped;
 }

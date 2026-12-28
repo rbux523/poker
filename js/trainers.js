@@ -7,7 +7,7 @@
  * - Focused Drills (all 9 curated skill areas)
  */
 
-import { createShuffledDeck, parseCards, randomInt } from './deck.js';
+import { createShuffledDeck, parseCards, randomInt, formatMoney } from './deck.js';
 import { createTableState, startNewHand, getLegalActions, applyAction, getPublicTableView, captureDecisionSnapshot } from './engine.js';
 import { chooseOpponentAction, TABLE_PRESETS } from './opponents.js';
 import { evaluateDecision } from './coaching.js';
@@ -21,9 +21,9 @@ const POSITIONS_6 = ['UTG', 'HJ', 'CO', 'BTN', 'SB', 'BB'];
 export function generatePreflopDrillScenario(opponents = TABLE_PRESETS.casual_home.opponents(), rng = null) {
   const deck = createShuffledDeck(rng);
   const heroCards = [deck[0], deck[1]];
-  const bb = 2;
-  const sb = 1;
-  const stack = 200;
+  const bb = 10;
+  const sb = 5;
+  const stack = 1000;
 
   // Pick a random position
   const posIdx = randomInt(POSITIONS_6.length, rng);
@@ -83,8 +83,8 @@ export function generatePreflopDrillScenario(opponents = TABLE_PRESETS.casual_ho
   } else {
     // Facing a reraise (3-bet)
     raisesBefore = 2;
-    const openAmt = 6;
-    currentBet = 18;
+    const openAmt = 30;
+    currentBet = 90;
     pot += openAmt + currentBet;
     const r1 = opponents[0];
     const r2 = opponents[Math.min(3, oppCount - 1)];
@@ -166,14 +166,14 @@ export function generatePreflopDrillScenario(opponents = TABLE_PRESETS.casual_ho
 }
 
 function describePreflopPrompt(pos, limpers, raises, currentBet, bb, actions) {
-  if (raises >= 2) return `You are in ${pos}. There was a raise and a reraise to ${currentBet} (${currentBet / bb} BB) before you.`;
+  if (raises >= 2) return `You are in ${pos}. There was a raise and a reraise to ${formatMoney(currentBet)} (${currentBet / bb} BB) before you.`;
   if (raises === 1) {
     const raiser = actions.find((a) => a.type === 'raise');
     const callers = actions.filter((a) => a.type === 'call').length;
-    return `You are in ${pos}. ${raiser?.name || 'An opponent'} (${raiser?.position || 'MP'}) raised to ${currentBet} (${currentBet / bb} BB)${callers ? ` and ${callers} player called` : ''}.`;
+    return `You are in ${pos}. ${raiser?.name || 'An opponent'} (${raiser?.position || 'HJ'}) raised to ${formatMoney(currentBet)} (${currentBet / bb} BB)${callers ? ` and ${callers} player called` : ''}.`;
   }
-  if (limpers >= 2) return `You are in ${pos}. ${limpers} loose-passive opponents limped before you.`;
-  if (limpers === 1) return `You are in ${pos}. One opponent limped before you.`;
+  if (limpers >= 2) return `You are in ${pos}. ${limpers} loose-passive opponents limped (${formatMoney(bb)}) before you.`;
+  if (limpers === 1) return `You are in ${pos}. One opponent limped (${formatMoney(bb)}) before you.`;
   if (pos === 'BB') return `Everyone folded or limped to your Big Blind. You can check your option or raise.`;
   return `Action folds to you in ${pos} (unopened pot).`;
 }
@@ -184,17 +184,17 @@ function describePreflopPrompt(pos, limpers, raises, currentBet, bb, actions) {
  */
 export function generatePostflopDrillScenario(opponents = TABLE_PRESETS.casual_home.opponents(), rng = null) {
   const players = [
-    { id: 'hero', name: 'You', isHuman: true, archetype: 'Hero', profile: null, stack: 200 },
-    ...opponents.map((o) => ({ ...o, isHuman: false, stack: 200 }))
+    { id: 'hero', name: 'You', isHuman: true, archetype: 'Hero', profile: null, stack: 1000 },
+    ...opponents.map((o) => ({ ...o, isHuman: false, stack: 1000 }))
   ];
 
   // Try up to 40 simulated hands to land cleanly on a real postflop decision for Hero
   for (let attempt = 0; attempt < 40; attempt++) {
     let table = createTableState({
       players,
-      smallBlind: 1,
-      bigBlind: 2,
-      startingStack: 200,
+      smallBlind: 5,
+      bigBlind: 10,
+      startingStack: 1000,
       buttonSeat: randomInt(players.length, rng)
     });
     let state = startNewHand(table, { rng });
@@ -219,7 +219,7 @@ export function generatePostflopDrillScenario(opponents = TABLE_PRESETS.casual_h
         // Auto-play Hero preflop with a sensible continuation so we reach realistic postflop spots
         const heroPreflopChoice = legal.canCheck
           ? { type: 'check' }
-          : legal.toCall <= 8
+          : legal.toCall <= 40
             ? { type: 'call' }
             : { type: 'fold' };
         state = applyAction(state, heroPreflopChoice);
@@ -241,9 +241,9 @@ function describePostflopPrompt(snap) {
   if (snap.toCall > 0) {
     const agg = snap.lastAggressor;
     const callers = snap.streetActions.filter((a) => a.type === 'call').length;
-    return `${street} · ${opps + 1}-way pot (${snap.pot} chips). ${agg?.name || 'Opponent'} bet ${snap.toCall}${callers ? ` and ${callers} player called` : ''}. Action is on you in ${snap.heroPosition}.`;
+    return `${street} · ${opps + 1}-way pot (${formatMoney(snap.pot)}). ${agg?.name || 'Opponent'} bet ${formatMoney(snap.toCall)}${callers ? ` and ${callers} player called` : ''}. Action is on you in ${snap.heroPosition}.`;
   }
-  return `${street} · ${opps + 1}-way pot (${snap.pot} chips). Action checks to you in ${snap.heroPosition}.`;
+  return `${street} · ${opps + 1}-way pot (${formatMoney(snap.pot)}). Action checks to you in ${snap.heroPosition}.`;
 }
 
 /**
@@ -316,7 +316,7 @@ export const FOCUSED_DRILLS = [
         heroStack: 200,
         limpersBefore: 0,
         raisesBefore: 1,
-        prompt: 'An opponent opens to 6 (3 BB) from Hijack with 100 BB effective stacks. You hold 4♠ 4♣ on the Button.'
+        prompt: 'An opponent opens to $0.30 (3 BB) from Hijack with $10.00 (100 BB) effective stacks. You hold 4♠ 4♣ on the Button.'
       },
       {
         title: '44 in Cutoff vs Big 6 BB Raise (Shallow Effective Stack)',
@@ -330,7 +330,7 @@ export const FOCUSED_DRILLS = [
         heroStack: 80,
         limpersBefore: 0,
         raisesBefore: 1,
-        prompt: 'A tight-passive player raises to 12 (6 BB) with only 80 chips (~6.7× the call) effective. You hold 4♥ 4♦.'
+        prompt: 'A tight-passive player raises to $0.60 (6 BB) with only $4.00 (~6.7× the call) effective. You hold 4♥ 4♦.'
       },
       {
         title: '55 on Button vs 3 Limpers',
@@ -393,7 +393,7 @@ export const FOCUSED_DRILLS = [
         heroStack: 198,
         activeOpponentCount: 3,
         callersBefore: 1,
-        prompt: 'You overlimped 6♠ 5♠ on the Button. Flop is A♦ 6♣ K♥. One player bets 6 (half pot) and another calls before you.'
+        prompt: 'You overlimped 6♠ 5♠ on the Button. Flop is A♦ 6♣ K♥. One player bets $0.30 (half pot) and another calls before you.'
       }
     ]
   },
@@ -427,7 +427,7 @@ export const FOCUSED_DRILLS = [
         heroStack: 170,
         activeOpponentCount: 2,
         callersBefore: 1,
-        prompt: 'A tight-passive player bets 20 (~75% pot) on the turn and another player calls. You hold A♠ 5♠ (top pair, 5 kicker).'
+        prompt: 'A tight-passive player bets $1.00 (~75% pot) on the turn and another player calls. You hold A♠ 5♠ (top pair, 5 kicker).'
       }
     ]
   },
@@ -447,7 +447,7 @@ export const FOCUSED_DRILLS = [
         currentBet: 30,
         heroStack: 160,
         activeOpponentCount: 2,
-        prompt: 'Pot was 30 before a passive opponent fires a full-pot bet of 30 on the turn (pot is now 60, 30 to call). You hold Q♠ T♥ (middle pair).'
+        prompt: 'Pot was $1.50 before a passive opponent fires a full-pot bet of $1.50 on the turn (pot is now $3.00, $1.50 to call). You hold Q♠ 10♥ (middle pair).'
       },
       {
         title: 'Gutshot Straight Draw Facing Pot-Sized Flop Bet',
@@ -460,7 +460,7 @@ export const FOCUSED_DRILLS = [
         currentBet: 18,
         heroStack: 182,
         activeOpponentCount: 2,
-        prompt: 'You have a 4-out gutshot (need a Queen) on K♦ 9♠ 3♣. An opponent bets full pot (18 into 18).'
+        prompt: 'You have a 4-out gutshot (need a Queen) on K♦ 9♠ 3♣. An opponent bets full pot ($0.90 into $0.90).'
       }
     ]
   },
@@ -513,7 +513,7 @@ export const FOCUSED_DRILLS = [
         currentBet: 10,
         heroStack: 180,
         activeOpponentCount: 2,
-        prompt: 'Pot was 20, opponent bets 10 (half pot -> 25% required equity). You hold A♥ 8♥ (Nut Flush Draw, 9 clean outs).'
+        prompt: 'Pot was $1.00, opponent bets $0.50 (half pot -> 25% required equity). You hold A♥ 8♥ (Nut Flush Draw, 9 clean outs).'
       },
       {
         title: 'Dirty OESD on Three-Spade Turn Facing Heavy Bet',
@@ -526,7 +526,7 @@ export const FOCUSED_DRILLS = [
         currentBet: 34,
         heroStack: 140,
         activeOpponentCount: 2,
-        prompt: 'Board is T♠ 7♠ 2♦ 3♠ (three spades already on board). You have 9♣ 8♦ — an open-ended straight draw with dirty spade outs — facing a large 34-chip turn bet.'
+        prompt: 'Board is 10♠ 7♠ 2♦ 3♠ (three spades already on board). You have 9♣ 8♦ — an open-ended straight draw with dirty spade outs — facing a large $1.70 turn bet.'
       },
       {
         title: 'Flush Draw Checked to You Multiway vs Calling Stations',
@@ -592,7 +592,7 @@ export const FOCUSED_DRILLS = [
         currentBet: 15,
         heroStack: 160,
         activeOpponentCount: 1,
-        prompt: 'The board is 9♠ 9♥ 5♣ 3♦ 2♠ (only the board is paired). A passive opponent bets 15 on the river. You hold Q♣ J♦.'
+        prompt: 'The board is 9♠ 9♥ 5♣ 3♦ 2♠ (only the board is paired). A passive opponent bets $0.75 on the river. You hold Q♣ J♦.'
       },
       {
         title: 'Missed Draw on the River Against Two Calling Stations',
@@ -614,8 +614,14 @@ export const FOCUSED_DRILLS = [
 export function buildCuratedScenario(spec, opponents = TABLE_PRESETS.casual_home.opponents()) {
   const heroCards = parseCards(spec.heroCards);
   const board = spec.board ? parseCards(spec.board) : [];
-  const bb = 2;
-  const toCall = spec.toCall || 0;
+  // Scale curated 1/2 scenarios cleanly by 5x into $0.05/$0.10 ($10.00 stacks)
+  const scale = 5;
+  const sb = 5;
+  const bb = 10;
+  const pot = (spec.pot || 0) * scale;
+  const toCall = (spec.toCall || 0) * scale;
+  const currentBet = (spec.currentBet || spec.toCall || 0) * scale;
+  const heroStack = (spec.heroStack || 200) * scale;
   const activeOpps = spec.activeOpponentCount || Math.max(1, (spec.limpersBefore || 0) + 1);
   const selectedOpps = opponents.slice(0, Math.min(opponents.length, activeOpps));
 
@@ -649,17 +655,17 @@ export function buildCuratedScenario(spec, opponents = TABLE_PRESETS.casual_home
       position: 'HJ',
       type: 'raise',
       amount: toCall,
-      toAmount: spec.currentBet || toCall
+      toAmount: currentBet
     });
   }
 
   const playersLeftToAct =
     spec.street === 'preflop'
       ? spec.heroPosition === 'BTN'
-        ? opponents.slice(0, 2).map((o, i) => ({ seat: i + 1, name: o.name, position: i === 0 ? 'SB' : 'BB', stack: spec.heroStack, archetype: o.archetype, profile: { ...o.profile } }))
+        ? opponents.slice(0, 2).map((o, i) => ({ seat: i + 1, name: o.name, position: i === 0 ? 'SB' : 'BB', stack: heroStack, archetype: o.archetype, profile: { ...o.profile } }))
         : spec.heroPosition === 'UTG'
-          ? opponents.map((o, i) => ({ seat: i + 1, name: o.name, position: POSITIONS_6[Math.min(5, i + 1)], stack: spec.heroStack, archetype: o.archetype, profile: { ...o.profile } }))
-          : opponents.slice(0, 3).map((o, i) => ({ seat: i + 1, name: o.name, position: POSITIONS_6[Math.min(5, i + 3)], stack: spec.heroStack, archetype: o.archetype, profile: { ...o.profile } }))
+          ? opponents.map((o, i) => ({ seat: i + 1, name: o.name, position: POSITIONS_6[Math.min(5, i + 1)], stack: heroStack, archetype: o.archetype, profile: { ...o.profile } }))
+          : opponents.slice(0, 3).map((o, i) => ({ seat: i + 1, name: o.name, position: POSITIONS_6[Math.min(5, i + 3)], stack: heroStack, archetype: o.archetype, profile: { ...o.profile } }))
       : [];
 
   const legalActions = {
@@ -673,8 +679,8 @@ export function buildCuratedScenario(spec, opponents = TABLE_PRESETS.casual_home
     canBet: spec.street !== 'preflop' && toCall === 0,
     canRaise: spec.street === 'preflop' || toCall > 0,
     canAllIn: true,
-    minRaiseTo: toCall > 0 ? (spec.currentBet || toCall) * 2 : bb,
-    maxRaiseTo: spec.heroStack
+    minRaiseTo: toCall > 0 ? currentBet * 2 : bb,
+    maxRaiseTo: heroStack
   };
 
   return {
@@ -690,15 +696,15 @@ export function buildCuratedScenario(spec, opponents = TABLE_PRESETS.casual_home
       heroPosition: spec.heroPosition,
       heroCards,
       board,
-      pot: spec.pot,
+      pot,
       toCall,
-      currentBet: spec.currentBet || toCall,
+      currentBet,
       heroCurrentBet: 0,
-      heroStack: spec.heroStack,
+      heroStack,
       bigBlind: bb,
-      smallBlind: 1,
-      effectiveStack: spec.heroStack,
-      spr: spec.pot > 0 ? Number((spec.heroStack / spec.pot).toFixed(2)) : 0,
+      smallBlind: sb,
+      effectiveStack: heroStack,
+      spr: pot > 0 ? Number((heroStack / pot).toFixed(2)) : 0,
       activeOpponentCount: activeOpps,
       isInPosition: spec.heroPosition === 'BTN' || spec.heroPosition === 'CO',
       isOutOfPosition: spec.heroPosition === 'SB' || spec.heroPosition === 'BB',
@@ -709,7 +715,7 @@ export function buildCuratedScenario(spec, opponents = TABLE_PRESETS.casual_home
         seat: idx + 1,
         name: o.name,
         position: POSITIONS_6[(idx + 1) % 6],
-        stack: spec.heroStack,
+        stack: heroStack,
         currentBet: 0,
         totalBet: 0,
         allIn: false,

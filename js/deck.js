@@ -176,6 +176,20 @@ export function formatCards(cards) {
 }
 
 /**
+ * Formats integer cents as clean USD currency (e.g., 5 -> "$0.05", 1000 -> "$10.00").
+ */
+export function formatMoney(cents, { signed = false, compactChip = false } = {}) {
+  const raw = Math.round(Number(cents) || 0);
+  const abs = Math.abs(raw);
+  const sign = raw < 0 ? '-' : signed && raw > 0 ? '+' : '';
+  if (compactChip) {
+    if (abs < 100) return `${sign}${abs}¢`;
+    return abs % 100 === 0 ? `${sign}$${abs / 100}` : `${sign}$${(abs / 100).toFixed(2)}`;
+  }
+  return `${sign}$${(abs / 100).toFixed(2)}`;
+}
+
+/**
  * Generates concrete two-card combos matching a canonical hand notation (e.g. "65s", "44", "A6o")
  * excluding any dead card codes.
  */

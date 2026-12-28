@@ -11,7 +11,8 @@ import {
   createShuffledDeck,
   createSeededRng,
   parseCards,
-  getHandNotation
+  getHandNotation,
+  formatMoney
 } from '../js/deck.js';
 import {
   evaluateBestHand,
@@ -377,13 +378,13 @@ test('Coaching scenarios cover loose-passive multi-limpers, 65s, A6o, 44, JTo, d
 
   // 2. KQs in CO vs 3 limpers -> Raise for value!
   const kqs = buildCuratedScenario(FOCUSED_DRILLS[0].scenarios[1], opps);
-  const kqsRaise = gradeDrillAction(kqs.snapshot, { type: 'raise', amount: 12, toAmount: 12 });
+  const kqsRaise = gradeDrillAction(kqs.snapshot, { type: 'raise', amount: 60, toAmount: 60 });
   assert.equal(kqsRaise.assessment, 'good');
   assert.equal(kqsRaise.recommendedAction, 'raise');
 
   // 3. 65s on BTN vs 3 passive limpers deep -> Call (overlimp) is Good / Reasonable!
   const scBtn = buildCuratedScenario(FOCUSED_DRILLS[2].scenarios[0], opps);
-  const scBtnCall = gradeDrillAction(scBtn.snapshot, { type: 'limp', amount: 2, toAmount: 2 });
+  const scBtnCall = gradeDrillAction(scBtn.snapshot, { type: 'limp', amount: 10, toAmount: 10 });
   assert.equal(scBtnCall.assessmentMeta.isAccurate, true);
 
   // 4. 65s UTG unopened -> Fold!
@@ -393,33 +394,33 @@ test('Coaching scenarios cover loose-passive multi-limpers, 65s, A6o, 44, JTo, d
 
   // 5. Section 9 Example: 6s 5s flopping bottom pair on Ad 6c Kh facing half-pot bet + caller -> Calling is a mistake!
   const bottomPair = buildCuratedScenario(FOCUSED_DRILLS[2].scenarios[2], opps);
-  const bpCall = gradeDrillAction(bottomPair.snapshot, { type: 'call', amount: 6, toAmount: 6 });
+  const bpCall = gradeDrillAction(bottomPair.snapshot, { type: 'call', amount: 30, toAmount: 30 });
   const bpFold = gradeDrillAction(bottomPair.snapshot, { type: 'fold', amount: 0, toAmount: 0 });
   assert.equal(bpCall.assessmentMeta.isMistake, true);
   assert.equal(bpFold.assessment, 'good');
 
   // 6. Pocket fours facing 3BB raise deep (set-mining) -> Call is Good; shallow 6BB raise -> Fold is Good!
   const p44Deep = buildCuratedScenario(FOCUSED_DRILLS[1].scenarios[0], opps);
-  assert.equal(gradeDrillAction(p44Deep.snapshot, { type: 'call', amount: 6, toAmount: 6 }).assessment, 'good');
+  assert.equal(gradeDrillAction(p44Deep.snapshot, { type: 'call', amount: 30, toAmount: 30 }).assessment, 'good');
 
   const p44Shallow = buildCuratedScenario(FOCUSED_DRILLS[1].scenarios[1], opps);
   assert.equal(gradeDrillAction(p44Shallow.snapshot, { type: 'fold', amount: 0, toAmount: 0 }).assessment, 'good');
 
   // 7. Nut flush draw facing half-pot flop bet -> Call is Good; Gutshot facing full-pot bet -> Fold is Good!
   const nfd = buildCuratedScenario(FOCUSED_DRILLS[6].scenarios[0], opps);
-  assert.equal(gradeDrillAction(nfd.snapshot, { type: 'call', amount: 10, toAmount: 10 }).assessment, 'good');
+  assert.equal(gradeDrillAction(nfd.snapshot, { type: 'call', amount: 50, toAmount: 50 }).assessment, 'good');
 
   const gutshotBig = buildCuratedScenario(FOCUSED_DRILLS[4].scenarios[1], opps);
   assert.equal(gradeDrillAction(gutshotBig.snapshot, { type: 'fold', amount: 0, toAmount: 0 }).assessment, 'good');
 
   // 8. River value betting Top Two Pair vs calling station -> Bet is Good!
   const riverVal = buildCuratedScenario(FOCUSED_DRILLS[7].scenarios[0], opps);
-  assert.equal(gradeDrillAction(riverVal.snapshot, { type: 'bet', amount: 26, toAmount: 26 }).assessment, 'good');
+  assert.equal(gradeDrillAction(riverVal.snapshot, { type: 'bet', amount: 130, toAmount: 130 }).assessment, 'good');
 
   // 9. Missed river draw vs two calling stations -> Check is Good; Bluffing is a mistake!
   const missedRiv = buildCuratedScenario(FOCUSED_DRILLS[8].scenarios[1], opps);
   assert.equal(gradeDrillAction(missedRiv.snapshot, { type: 'check', amount: 0, toAmount: 0 }).assessment, 'good');
-  assert.equal(gradeDrillAction(missedRiv.snapshot, { type: 'bet', amount: 20, toAmount: 20 }).assessmentMeta.isMistake, true);
+  assert.equal(gradeDrillAction(missedRiv.snapshot, { type: 'bet', amount: 100, toAmount: 100 }).assessmentMeta.isMistake, true);
 
   // 10. Trainers generate valid preflop & postflop spots
   const preSpot = generatePreflopDrillScenario(opps, createSeededRng(11));
@@ -506,41 +507,43 @@ test('Random avatar assignment selects 5 unique characters with relative SVG pat
   assert.equal(new Set(allAvatars).size, 6);
 });
 
-test('Chip stack breakdown follows exact doubling denominations (Red 1 -> Blue 2 -> Green 4 -> Yellow 8 -> Black 16)', () => {
-  // SB = 1 -> 1 Red
+test('Chip stack breakdown and currency formatting use exact 5c/10c/25c/50c/$1 denominations', () => {
+  assert.equal(formatMoney(5), '$0.05');
+  assert.equal(formatMoney(10), '$0.10');
+  assert.equal(formatMoney(1000), '$10.00');
+  assert.equal(formatMoney(-35, { signed: true }), '-$0.35');
+  assert.equal(formatMoney(100, { compactChip: true }), '$1');
+  assert.equal(formatMoney(25, { compactChip: true }), '25¢');
+
+  // SB = 5c -> 1 Red
   assert.deepEqual(
-    breakdownChips(1, 1).map((s) => [s.color, s.count]),
+    breakdownChips(5, 5).map((s) => [s.color, s.count]),
     [['red', 1]]
   );
-  // BB = 2 -> 1 Blue
+  // BB = 10c -> 1 Blue
   assert.deepEqual(
-    breakdownChips(2, 1).map((s) => [s.color, s.count]),
+    breakdownChips(10, 5).map((s) => [s.color, s.count]),
     [['blue', 1]]
   );
-  // 21 -> 1 Black (16) + 1 Green (4) + 1 Red (1)
+  // $1.85 (185c) -> 1 Black ($1) + 1 Yellow (50c) + 1 Green (25c) + 1 Blue (10c)
   assert.deepEqual(
-    breakdownChips(21, 1).map((s) => [s.color, s.count]),
-    [['black', 1], ['green', 1], ['red', 1]]
-  );
-  // Scales cleanly when SB = 5 (Red=5, Blue=10, Green=20, Yellow=40, Black=80)
-  assert.deepEqual(
-    breakdownChips(135, 5).map((s) => [s.color, s.count]),
-    [['black', 1], ['yellow', 1], ['blue', 1], ['red', 1]]
+    breakdownChips(185, 5).map((s) => [s.color, s.count]),
+    [['black', 1], ['yellow', 1], ['green', 1], ['blue', 1]]
   );
 
-  // Actual played chips in pot: SB(1) + BB(2) + 3 limps(2 each) = 4 Blue + 1 Red (total 9), NOT 1 Yellow + 1 Red!
+  // Actual played chips in pot: SB(5c) + BB(10c) + 3 limps(10c each) = 4 Blue + 1 Red ($0.45)
   const played = collectPlayedChips([
-    { amount: 1 },
-    { amount: 2 },
-    { amount: 2 },
-    { amount: 2 },
-    { amount: 2 }
-  ], 1);
+    { amount: 5 },
+    { amount: 10 },
+    { amount: 10 },
+    { amount: 10 },
+    { amount: 10 }
+  ], 5);
   assert.deepEqual(
     played.map((s) => [s.color, s.count]),
     [['blue', 4], ['red', 1]]
   );
-  assert.equal(played.reduce((sum, s) => sum + s.count * s.value, 0), 9);
+  assert.equal(played.reduce((sum, s) => sum + s.count * s.value, 0), 45);
 });
 
 test('Active mid-hand game state persists and resumes cleanly through LocalStorage', () => {
