@@ -41,7 +41,7 @@ import {
   clearActiveGame
 } from '../js/storage.js';
 import { FOCUSED_DRILLS, buildCuratedScenario, gradeDrillAction, generatePreflopDrillScenario, generatePostflopDrillScenario } from '../js/trainers.js';
-import { breakdownChips, collectPlayedChips, buildAiHandSummary } from '../js/ui.js';
+import { breakdownChips, collectPlayedChips, buildAiHandSummary, buildAiSessionSummary } from '../js/ui.js';
 
 function make6Players(stacks = [200, 200, 200, 200, 200, 200]) {
   const opps = TABLE_PRESETS.casual_home.opponents();
@@ -630,4 +630,52 @@ test('Players who bust to $0 automatically buy back in for $10.00 on the next ha
   assert.equal(h1.players[2].stack + h1.players[2].totalBet, 1000);
   assert.equal(h1.reboughtNames.length, 2);
   assert.ok(h1.actions.some((a) => a.type === 'rebuy' && a.rebuyAmount === 1000));
+});
+
+test('Session finish stats track biggest pot won/lost, best hand, streaks, showdowns, and AI summary', () => {
+  const opps = TABLE_PRESETS.casual_home.opponents();
+  const kqs = buildCuratedScenario(FOCUSED_DRILLS[0].scenarios[1], opps);
+  const goodRev = gradeDrillAction(kqs.snapshot, { type: 'raise', amount: 60, toAmount: 60 });
+
+  let stats = createInitialStatsState();
+  const winHand = {
+    handNumber: 1,
+    board: parseCards('Ah Kh Qh 4c 2d'),
+    players: [{ seat: 0, isHuman: true, name: 'You', totalBet: 120, stack: 1240, folded: false, holeCards: parseCards('Jh Th') }],
+    actions: [{ street: 'preflop', seat: 0, type: 'raise', amount: 60 }],
+    showdown: {
+      uncontested: false,
+      payouts: { 0: 360 },
+      evaluations: { 0: evaluateBestHand(parseCards('Jh Th Ah Kh Qh 4c 2d')) }
+    }
+  };
+  stats = recordCompletedHand(stats, { handState: winHand, reviews: [goodRev], snapshots: [kqs.snapshot] });
+
+  const loseHand = {
+    handNumber: 2,
+    board: parseCards('9s 8d 3c 2h 7s'),
+    players: [{ seat: 0, isHuman: true, name: 'You', totalBet: 150, stack: 1090, folded: false, holeCards: parseCards('As Kd') }],
+    actions: [{ street: 'preflop', seat: 0, type: 'raise', amount: 50 }],
+    showdown: {
+      uncontested: false,
+      payouts: { 0: 0 },
+      evaluations: { 0: evaluateBestHand(parseCards('As Kd 9s 8d 3c 2h 7s')) }
+    }
+  };
+  stats = recordCompletedHand(stats, { handState: loseHand, reviews: [goodRev], snapshots: [kqs.snapshot] });
+
+  const s = summarizeStats(stats.session);
+  assert.equal(s.handsPlayed, 2);
+  assert.equal(s.handsWon, 1);
+  assert.equal(s.showdownsReached, 2);
+  assert.equal(s.showdownsWon, 1);
+  assert.equal(s.longestWinStreak, 1);
+  assert.equal(s.peakStack, 1240);
+  assert.equal(s.biggestPotWon.amount, 360);
+  assert.equal(s.biggestPotLost.loss, 150);
+  assert.equal(s.bestHandMade.label, 'Royal Flush');
+
+  const aiReport = buildAiSessionSummary({ sessionStats: stats.session, tableState: loseHand, bigBlind: 10, startingStack: 1000 });
+  assert.ok(aiReport.includes('Royal Flush'));
+  assert.ok(aiReport.includes('$3.60'));
 });

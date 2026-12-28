@@ -3,6 +3,9 @@
  * a universal fixed fold target), mistake bank, trend tracking, and practice guidance.
  */
 
+import { formatCards } from './deck.js';
+import { evaluateBestHand } from './evaluator.js';
+
 export function createEmptyBucket() {
   return {
     handsPlayed: 0,
@@ -18,6 +21,14 @@ export function createEmptyBucket() {
     vpipHands: 0,
     pfrHands: 0,
     flopsSeen: 0,
+    showdownsReached: 0,
+    showdownsWon: 0,
+    currentWinStreak: 0,
+    longestWinStreak: 0,
+    peakStack: null,
+    biggestPotWon: null,
+    biggestPotLost: null,
+    bestHandMade: null,
     streetOpportunities: { preflop: 0, flop: 0, turn: 0, river: 0 },
     streetFolds: { preflop: 0, flop: 0, turn: 0, river: 0 },
     mistakes: {
@@ -38,7 +49,7 @@ export function createEmptyBucket() {
       turn: { total: 0, accurate: 0 },
       river: { total: 0, accurate: 0 }
     },
-    // Recent hand snapshots for improvement-over-time trend chart (last 60 hands)
+    // Recent hand snapshots for improvement-over-time trend chart (last 80 hands)
     history: []
   };
 }
@@ -65,17 +76,38 @@ export function recordCompletedHand(statsState, {
   const netChips = payout - hero.totalBet;
   const wonHand = payout > 0 && netChips >= 0;
 
-  // Determine hero's preflop VPIP, PFR, and whether Hero saw the flop
+  // Determine hero's preflop VPIP, PFR, showdown, and hand highlights
   const heroPreflopActions = handState.actions.filter(
-    (a) => a.street === 'preflop' && a.seat === heroSeat && !['sb', 'bb'].includes(a.type)
+    (a) => a.street === 'preflop' && a.seat === heroSeat && !['sb', 'bb', 'rebuy'].includes(a.type)
   );
   const vpip = heroPreflopActions.some((a) => ['limp', 'call', 'raise', 'reraise', 'allin_raise'].includes(a.type));
   const pfr = heroPreflopActions.some((a) => ['raise', 'reraise', 'allin_raise'].includes(a.type));
   const sawFlop = handState.board.length >= 3 && (!hero.folded || handState.actions.some((a) => a.street === 'flop' && a.seat === heroSeat));
+  const reachedShowdown = Boolean(!hero.folded && handState.showdown && !handState.showdown.uncontested);
+
+  let heroHandEval = handState.showdown?.evaluations?.[heroSeat] || null;
+  if (!heroHandEval && !hero.folded && hero.holeCards?.length === 2 && handState.board?.length >= 5) {
+    heroHandEval = evaluateBestHand([...hero.holeCards, ...handState.board]);
+  }
+  const holeLabel = hero.holeCards?.length === 2 ? formatCards(hero.holeCards) : '';
+  const handMeta = {
+    payout,
+    netChips,
+    wonHand,
+    vpip,
+    pfr,
+    sawFlop,
+    reachedShowdown,
+    heroStackAfter: hero.stack,
+    holeLabel,
+    handLabel: heroHandEval?.label || (handState.showdown?.uncontested && wonHand ? 'Won uncontested' : ''),
+    handScore: heroHandEval?.score || 0,
+    handNumber: handState.handNumber
+  };
 
   const next = {
-    session: updateBucket(statsState.session, { reviews, snapshots, netChips, wonHand, vpip, pfr, sawFlop, handNumber: handState.handNumber }),
-    lifetime: updateBucket(statsState.lifetime, { reviews, snapshots, netChips, wonHand, vpip, pfr, sawFlop, handNumber: handState.handNumber }),
+    session: updateBucket(statsState.session, { reviews, snapshots, ...handMeta }),
+    lifetime: updateBucket(statsState.lifetime, { reviews, snapshots, ...handMeta }),
     mistakeBank: updateMistakeBank(statsState.mistakeBank || [], snapshots, reviews)
   };
   return next;
@@ -93,14 +125,71 @@ export function recordDrillDecision(statsState, snapshot, review) {
   };
 }
 
-function updateBucket(bucket, { reviews, snapshots, netChips, wonHand, vpip, pfr, sawFlop, handNumber }) {
+function updateBucket(bucket, {
+  reviews,
+  snapshots,
+  payout = 0,
+  netChips,
+  wonHand,
+  vpip,
+  pfr,
+  sawFlop,
+  reachedShowdown = false,
+  heroStackAfter = null,
+  holeLabel = '',
+  handLabel = '',
+  handScore = 0,
+  handNumber
+}) {
   const b = structuredClone(bucket);
   b.handsPlayed += 1;
-  if (wonHand) b.handsWon += 1;
+  if (wonHand) {
+    b.handsWon += 1;
+    b.currentWinStreak = (b.currentWinStreak || 0) + 1;
+    if (b.currentWinStreak > (b.longestWinStreak || 0)) {
+      b.longestWinStreak = b.currentWinStreak;
+    }
+  } else {
+    b.currentWinStreak = 0;
+  }
   b.netChips += netChips;
   if (vpip) b.vpipHands += 1;
   if (pfr) b.pfrHands += 1;
   if (sawFlop) b.flopsSeen += 1;
+  if (reachedShowdown) {
+    b.showdownsReached = (b.showdownsReached || 0) + 1;
+    if (wonHand) b.showdownsWon = (b.showdownsWon || 0) + 1;
+  }
+  if (typeof heroStackAfter === 'number') {
+    if (b.peakStack === null || b.peakStack === undefined || heroStackAfter > b.peakStack) {
+      b.peakStack = heroStackAfter;
+    }
+  }
+  if (wonHand && payout > 0 && (!b.biggestPotWon || payout > b.biggestPotWon.amount)) {
+    b.biggestPotWon = {
+      amount: payout,
+      net: netChips,
+      handNumber,
+      holeCards: holeLabel,
+      handLabel: handLabel || 'Won pot'
+    };
+  }
+  if (netChips < 0 && (!b.biggestPotLost || Math.abs(netChips) > b.biggestPotLost.loss)) {
+    b.biggestPotLost = {
+      loss: Math.abs(netChips),
+      handNumber,
+      holeCards: holeLabel,
+      handLabel: handLabel || 'Folded / lost'
+    };
+  }
+  if (handScore > 0 && (!b.bestHandMade || handScore > b.bestHandMade.score)) {
+    b.bestHandMade = {
+      score: handScore,
+      label: handLabel,
+      handNumber,
+      holeCards: holeLabel
+    };
+  }
 
   // Track first preflop decision for contextual fold-rate comparison
   const firstPreflop = reviews.find((r) => r.street === 'preflop');
@@ -324,6 +413,31 @@ export function summarizeStats(bucket) {
     };
   }
 
+  const showdownWinPct = pct(bucket.showdownsWon || 0, bucket.showdownsReached || 0);
+
+  // Process-based session grade (based on decision accuracy, NOT luck/chips won)
+  let decisionGrade = '—';
+  if (bucket.totalDecisions >= 3) {
+    if (accuracyPct >= 90) decisionGrade = 'A+';
+    else if (accuracyPct >= 84) decisionGrade = 'A';
+    else if (accuracyPct >= 78) decisionGrade = 'B+';
+    else if (accuracyPct >= 70) decisionGrade = 'B';
+    else if (accuracyPct >= 62) decisionGrade = 'C+';
+    else if (accuracyPct >= 52) decisionGrade = 'C';
+    else decisionGrade = 'Needs Work';
+  }
+
+  // Playstyle label from realized session tendencies
+  let playstyleLabel = 'Not enough hands yet';
+  if (bucket.handsPlayed >= 3) {
+    if (vpipPct <= 28 && pfrPct >= 14) playstyleLabel = 'Tight-Aggressive (Disciplined)';
+    else if (vpipPct <= 30) playstyleLabel = 'Tight-Passive (Selective)';
+    else if (vpipPct >= 45 && pfrPct <= 10) playstyleLabel = 'Loose-Passive (Limping Too Wide)';
+    else if (vpipPct >= 45) playstyleLabel = 'Loose-Aggressive (Action Player)';
+    else if (pfrPct >= 14) playstyleLabel = 'Balanced-Aggressive';
+    else playstyleLabel = 'Recreational / Slightly Passive';
+  }
+
   return {
     handsPlayed: bucket.handsPlayed,
     handsWon: bucket.handsWon,
@@ -332,9 +446,19 @@ export function summarizeStats(bucket) {
     totalDecisions: bucket.totalDecisions,
     accurateDecisions: bucket.accurateDecisions,
     accuracyPct,
+    decisionGrade,
+    playstyleLabel,
     vpipPct,
     pfrPct,
     flopsSeenPct,
+    showdownsReached: bucket.showdownsReached || 0,
+    showdownsWon: bucket.showdownsWon || 0,
+    showdownWinPct,
+    longestWinStreak: bucket.longestWinStreak || 0,
+    peakStack: bucket.peakStack ?? null,
+    biggestPotWon: bucket.biggestPotWon || null,
+    biggestPotLost: bucket.biggestPotLost || null,
+    bestHandMade: bucket.bestHandMade || null,
     preflopFolds: bucket.preflopFolds,
     preflopRaises: bucket.preflopRaises,
     preflopLimps: bucket.preflopLimps,

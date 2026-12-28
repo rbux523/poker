@@ -33,6 +33,7 @@
       <div class="topbar-actions">
         <button id="speed-toggle-btn" class="icon-btn" title="Change animation speed">Speed: Normal</button>
         <button id="history-toggle-btn" class="icon-btn" title="Toggle hand history">Log</button>
+        <button id="finish-game-btn" class="icon-btn finish" title="Finish current game and view your full session report">Finish Game</button>
         <button id="restart-game-btn" class="icon-btn danger" title="Full restart: reset stacks, deal Hand #1, and shuffle new opponents">Restart</button>
         <button id="settings-open-btn" class="icon-btn accent" title="Table & opponent settings">Settings</button>
       </div>
@@ -183,6 +184,25 @@
       <!-- VIEW 7: REFERENCE CHARTS -->
       <section id="view-charts" class="view-panel" aria-label="Reference Charts"></section>
     </main>
+  </div>
+
+  <!-- Finish Game / Session Wrap-Up Modal -->
+  <div class="modal-backdrop hidden" id="finish-modal" role="dialog" aria-modal="true" aria-labelledby="finish-title">
+    <div class="modal-card finish-modal-card">
+      <div class="modal-header">
+        <div>
+          <span class="eyebrow">Game Wrap-Up</span>
+          <h2 id="finish-title">Session Summary</h2>
+        </div>
+        <button class="icon-btn small" id="finish-close-btn">Close</button>
+      </div>
+      <div class="modal-body" id="finish-body"></div>
+      <div class="modal-footer">
+        <button class="btn btn-secondary" id="finish-copy-ai-btn">Copy Summary for AI</button>
+        <button class="btn btn-secondary" id="finish-continue-btn">Keep Playing</button>
+        <button class="btn btn-raise" id="finish-new-game-btn">Start New Game</button>
+      </div>
+    </div>
   </div>
 
   <!-- Settings & Opponent Customization Modal -->

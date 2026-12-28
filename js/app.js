@@ -48,7 +48,9 @@ import {
   renderReferenceView,
   renderSettingsModal,
   renderActionSummaryLine,
-  buildAiHandSummary
+  buildAiHandSummary,
+  renderFinishGameSummary,
+  buildAiSessionSummary
 } from './ui.js';
 
 const SPEED_TIMINGS = {
@@ -192,6 +194,10 @@ class PokerTrainerApp {
     if (!confirm('Start a full restart? This resets all chip stacks to starting stacks, resets current session stats, and deals a fresh table with new random opponents. (Lifetime stats are preserved.)')) {
       return;
     }
+    this.startFreshGameNoPrompt();
+  }
+
+  startFreshGameNoPrompt() {
     this.clearTimers();
     this.persisted = resetSessionStats(this.persisted);
     this.persisted = clearActiveGame(this.persisted);
@@ -206,6 +212,55 @@ class PokerTrainerApp {
     this.updateTopbarState();
     this.switchView('table');
     this.initTableAndDeal();
+  }
+
+  openFinishGameModal() {
+    this.clearTimers();
+    renderFinishGameSummary(this.el.finishBody, {
+      sessionStats: this.persisted.stats.session,
+      tableState: this.tableState,
+      bigBlind: this.persisted.settings.bigBlind,
+      startingStack: this.persisted.settings.startingStack
+    });
+    this.el.finishModal.classList.remove('hidden');
+  }
+
+  closeFinishGameModal() {
+    this.el.finishModal.classList.add('hidden');
+    if (this.tableState && !this.tableState.handComplete) {
+      this.scheduleNextTurn();
+    }
+  }
+
+  async copySessionSummaryForAi() {
+    const text = buildAiSessionSummary({
+      sessionStats: this.persisted.stats.session,
+      tableState: this.tableState,
+      bigBlind: this.persisted.settings.bigBlind,
+      startingStack: this.persisted.settings.startingStack
+    });
+    const btn = this.el.finishCopyAiBtn;
+    const orig = btn.textContent;
+    let copied = false;
+    try {
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        await navigator.clipboard.writeText(text);
+        copied = true;
+      }
+    } catch {
+      copied = false;
+    }
+    if (!copied) {
+      const tmp = document.createElement('textarea');
+      tmp.value = text;
+      tmp.style.cssText = 'position:fixed;opacity:0;pointer-events:none;';
+      document.body.appendChild(tmp);
+      tmp.select();
+      try { copied = document.execCommand('copy'); } catch { copied = false; }
+      tmp.remove();
+    }
+    btn.textContent = copied ? 'Copied!' : 'Copy failed';
+    setTimeout(() => { btn.textContent = orig; }, 1800);
   }
 
   initWorker() {
@@ -257,8 +312,15 @@ class PokerTrainerApp {
       historyCloseBtn: document.getElementById('history-close-btn'),
       historyDrawer: document.getElementById('history-drawer'),
       historyList: document.getElementById('history-list'),
+      finishGameBtn: document.getElementById('finish-game-btn'),
       restartGameBtn: document.getElementById('restart-game-btn'),
       settingsOpenBtn: document.getElementById('settings-open-btn'),
+      finishModal: document.getElementById('finish-modal'),
+      finishBody: document.getElementById('finish-body'),
+      finishCloseBtn: document.getElementById('finish-close-btn'),
+      finishCopyAiBtn: document.getElementById('finish-copy-ai-btn'),
+      finishContinueBtn: document.getElementById('finish-continue-btn'),
+      finishNewGameBtn: document.getElementById('finish-new-game-btn'),
       settingsModal: document.getElementById('settings-modal'),
       settingsBody: document.getElementById('settings-body'),
       settingsCloseBtn: document.getElementById('settings-close-btn'),
@@ -324,7 +386,19 @@ class PokerTrainerApp {
     this.el.speedToggleBtn.addEventListener('click', () => this.cycleSpeed());
     this.el.historyToggleBtn.addEventListener('click', () => this.el.historyDrawer.classList.toggle('hidden'));
     this.el.historyCloseBtn.addEventListener('click', () => this.el.historyDrawer.classList.add('hidden'));
+    this.el.finishGameBtn.addEventListener('click', () => this.openFinishGameModal());
     this.el.restartGameBtn.addEventListener('click', () => this.fullRestartGame());
+
+    this.el.finishCloseBtn.addEventListener('click', () => this.closeFinishGameModal());
+    this.el.finishContinueBtn.addEventListener('click', () => this.closeFinishGameModal());
+    this.el.finishModal.addEventListener('click', (e) => {
+      if (e.target === this.el.finishModal) this.closeFinishGameModal();
+    });
+    this.el.finishCopyAiBtn.addEventListener('click', () => this.copySessionSummaryForAi());
+    this.el.finishNewGameBtn.addEventListener('click', () => {
+      this.el.finishModal.classList.add('hidden');
+      this.startFreshGameNoPrompt();
+    });
 
     this.el.btnFold.addEventListener('click', () => this.handleHeroAction('fold'));
     this.el.btnCall.addEventListener('click', () => {

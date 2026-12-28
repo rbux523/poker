@@ -867,3 +867,164 @@ export function buildAiHandSummary(state, {
 
   return lines.join('\n');
 }
+
+/**
+ * Renders the Finish Game / Session Wrap-Up Report inside the modal.
+ */
+export function renderFinishGameSummary(container, { sessionStats, tableState, bigBlind = 10, startingStack = 1000 }) {
+  const s = summarizeStats(sessionStats);
+  const hero = tableState?.players?.find((p) => p.isHuman) || tableState?.players?.[0];
+  const heroStack = hero ? hero.stack : startingStack;
+  const heroRebuys = hero?.rebuys || 0;
+  const bbPer100 =
+    s.handsPlayed > 0 && bigBlind > 0
+      ? Number((((s.netChips / bigBlind) / s.handsPlayed) * 100).toFixed(1))
+      : 0;
+
+  // Table standings sorted by net profit (stack - (1 + rebuys) * startingStack)
+  const standings = (tableState?.players || [])
+    .map((p) => {
+      const invested = (1 + (p.rebuys || 0)) * startingStack;
+      const net = p.stack - invested;
+      return { ...p, invested, net };
+    })
+    .sort((a, b) => b.net - a.net);
+
+  const standingsHtml = standings
+    .map(
+      (p, idx) => `
+      <div class="leaderboard-row ${p.isHuman ? 'is-hero' : ''}">
+        <div style="display:flex;align-items:center;gap:8px;min-width:0;">
+          <span style="width:18px;font-family:var(--font-mono);color:var(--text-muted);">#${idx + 1}</span>
+          ${p.avatar ? `<img class="seat-avatar sm" src="${escapeHtml(p.avatar)}" alt="${escapeHtml(p.name)}">` : ''}
+          <div>
+            <strong>${escapeHtml(p.name)}</strong>${p.isHuman && p.characterName ? ` <span style="color:var(--text-muted);font-size:11.5px;">(${escapeHtml(p.characterName)})</span>` : ''}
+            <div style="font-size:11px;color:var(--text-muted);">Stack: ${formatMoney(p.stack)}${p.rebuys ? ` · ${p.rebuys} rebuy${p.rebuys > 1 ? 's' : ''}` : ''}</div>
+          </div>
+        </div>
+        <div style="font-family:var(--font-mono);font-weight:800;color:${p.net >= 0 ? 'var(--good)' : 'var(--mistake)'};">
+          ${formatMoney(p.net, { signed: true })}
+        </div>
+      </div>`
+    )
+    .join('');
+
+  const streetRows = ['preflop', 'flop', 'turn', 'river']
+    .map((st) => {
+      const d = s.byStreet[st] || { total: 0, accurate: 0 };
+      const acc = d.total ? `${Math.round((d.accurate / d.total) * 100)}%` : '—';
+      return `<tr><td><strong>${st.toUpperCase()}</strong></td><td class="num">${d.total}</td><td class="num">${acc}</td><td class="num">${s.streetFoldPct[st]}%</td></tr>`;
+    })
+    .join('');
+
+  const topLeak = s.topMistakes[0] || null;
+  const biggestWon = s.biggestPotWon
+    ? `<div class="h-val">${formatMoney(s.biggestPotWon.amount)}</div>
+       <div class="h-sub">Hand #${s.biggestPotWon.handNumber} · ${escapeHtml(s.biggestPotWon.holeCards || '')} (${escapeHtml(s.biggestPotWon.handLabel)})</div>`
+    : `<div class="h-val">—</div><div class="h-sub">No pots won yet</div>`;
+
+  const biggestLost = s.biggestPotLost
+    ? `<div class="h-val" style="color:var(--mistake);">${formatMoney(-s.biggestPotLost.loss, { signed: true })}</div>
+       <div class="h-sub">Hand #${s.biggestPotLost.handNumber} · ${escapeHtml(s.biggestPotLost.holeCards || '')}</div>`
+    : `<div class="h-val">—</div><div class="h-sub">No losing pots yet</div>`;
+
+  const bestHand = s.bestHandMade
+    ? `<div class="h-val" style="font-size:14.5px;">${escapeHtml(s.bestHandMade.label)}</div>
+       <div class="h-sub">Hand #${s.bestHandMade.handNumber} · Holding ${escapeHtml(s.bestHandMade.holeCards || '')}</div>`
+    : `<div class="h-val">—</div><div class="h-sub">Reach a showdown to record your best hand</div>`;
+
+  container.innerHTML = `
+    <div class="finish-hero-strip">
+      <div style="display:flex;align-items:center;gap:14px;">
+        <div class="finish-grade-badge" title="Process grade based on decision accuracy">${escapeHtml(s.decisionGrade)}</div>
+        <div>
+          <div style="font-size:12px;color:var(--brass-bright);font-weight:700;text-transform:uppercase;letter-spacing:0.06em;">Process Grade · ${escapeHtml(s.playstyleLabel)}</div>
+          <div style="font-size:18px;font-weight:800;margin-top:2px;">
+            ${s.handsPlayed} Hand${s.handsPlayed === 1 ? '' : 's'} Played · ${s.handsWon} Won (${s.winPct}%) · ${s.accuracyPct}% Decision Accuracy
+          </div>
+          <div style="font-size:12.5px;color:var(--text-muted);margin-top:3px;">
+            Ending stack ${formatMoney(heroStack)}${heroRebuys ? ` (${heroRebuys} rebuy${heroRebuys > 1 ? 's' : ''})` : ''} · Net: <strong style="color:${s.netChips >= 0 ? 'var(--good)' : 'var(--mistake)'};">${formatMoney(s.netChips, { signed: true })}</strong> (${bbPer100 >= 0 ? '+' : ''}${bbPer100} BB/100)
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div class="kpi-grid">
+      <div class="kpi-card"><div class="kpi-label">Decision Accuracy</div><div class="kpi-val ${s.accuracyPct >= 70 ? 'pos' : ''}">${s.accuracyPct}%</div><div class="kpi-sub">${s.accurateDecisions} / ${s.totalDecisions} solid</div></div>
+      <div class="kpi-card"><div class="kpi-label">Net Profit / Loss</div><div class="kpi-val ${s.netChips >= 0 ? 'pos' : 'neg'}">${formatMoney(s.netChips, { signed: true })}</div><div class="kpi-sub">${bbPer100 >= 0 ? '+' : ''}${bbPer100} BB/100</div></div>
+      <div class="kpi-card"><div class="kpi-label">VPIP / PFR</div><div class="kpi-val">${s.vpipPct}% / ${s.pfrPct}%</div><div class="kpi-sub">Flops seen: ${s.flopsSeenPct}%</div></div>
+      <div class="kpi-card"><div class="kpi-label">Showdowns Won</div><div class="kpi-val">${s.showdownsWon} / ${s.showdownsReached}</div><div class="kpi-sub">${s.showdownsReached ? `${s.showdownWinPct}% win rate` : 'None reached'}</div></div>
+      <div class="kpi-card"><div class="kpi-label">Peak Stack</div><div class="kpi-val">${formatMoney(s.peakStack ?? heroStack)}</div><div class="kpi-sub">Longest win streak: ${s.longestWinStreak}</div></div>
+      <div class="kpi-card"><div class="kpi-label">Preflop Fold Rate</div><div class="kpi-val">${s.actualPreflopFoldPct}%</div><div class="kpi-sub">Rec for spots: ${s.recommendedPreflopFoldPct}%</div></div>
+    </div>
+
+    <div class="finish-highlights">
+      <div class="highlight-card">
+        <div class="h-label">Biggest Pot Won</div>
+        ${biggestWon}
+      </div>
+      <div class="highlight-card">
+        <div class="h-label">Biggest Pot Lost</div>
+        ${biggestLost}
+      </div>
+      <div class="highlight-card">
+        <div class="h-label">Best Hand Made</div>
+        ${bestHand}
+      </div>
+    </div>
+
+    <div class="principle-callout">
+      <strong>Preflop Discipline Takeaway:</strong> ${escapeHtml(s.foldContextNote)}
+      ${topLeak ? `<br><strong>#1 Focus Area Next Game:</strong> ${escapeHtml(topLeak.label)} (${topLeak.count}×) — ${escapeHtml(topLeak.advice)}` : ''}
+    </div>
+
+    <div class="stats-two-col">
+      <div class="card-box" style="padding:14px;">
+        <h3 style="margin:0 0 8px;font-size:14px;">Table Standings</h3>
+        ${standingsHtml}
+      </div>
+      <div class="card-box" style="padding:14px;">
+        <h3 style="margin:0 0 8px;font-size:14px;">Accuracy by Street</h3>
+        <table class="data-table">
+          <thead><tr><th>Street</th><th>Decisions</th><th>Accuracy</th><th>Fold %</th></tr></thead>
+          <tbody>${streetRows}</tbody>
+        </table>
+        <div style="margin-top:10px;display:flex;flex-wrap:wrap;gap:6px;">
+          <span class="math-chip">Bad Calls: <strong>${s.mistakes.incorrect_call}</strong></span>
+          <span class="math-chip">Bad Folds: <strong>${s.mistakes.incorrect_fold}</strong></span>
+          <span class="math-chip">Missed Value: <strong>${s.mistakes.missed_value}</strong></span>
+          <span class="math-chip">Draw Errors: <strong>${s.mistakes.draw_mistake}</strong></span>
+        </div>
+      </div>
+    </div>
+  `;
+}
+
+export function buildAiSessionSummary({ sessionStats, tableState, bigBlind = 10, startingStack = 1000 }) {
+  const s = summarizeStats(sessionStats);
+  const bbPer100 =
+    s.handsPlayed > 0 && bigBlind > 0
+      ? Number((((s.netChips / bigBlind) / s.handsPlayed) * 100).toFixed(1))
+      : 0;
+  const hero = tableState?.players?.find((p) => p.isHuman);
+  const lines = [
+    `I just finished a ${s.handsPlayed}-hand session of 6-handed $0.05/$0.10 No-Limit Texas Hold'em against loose-passive home-game opponents ($${(startingStack / 100).toFixed(2)} starting stacks). Please review my overall session stats and tell me what to focus on next!`,
+    '',
+    '## Session Overview',
+    `- Hands Played: ${s.handsPlayed} | Hands Won: ${s.handsWon} (${s.winPct}%)`,
+    `- Decision Accuracy: ${s.accuracyPct}% (${s.accurateDecisions}/${s.totalDecisions}, Process Grade: ${s.decisionGrade})`,
+    `- Net Result: ${formatMoney(s.netChips, { signed: true })} (${bbPer100 >= 0 ? '+' : ''}${bbPer100} BB/100) | Ending Stack: ${formatMoney(hero?.stack ?? startingStack)}${hero?.rebuys ? ` (${hero.rebuys} rebuys)` : ''}`,
+    `- Playstyle: ${s.playstyleLabel} | VPIP: ${s.vpipPct}% | PFR: ${s.pfrPct}% | Flops Seen: ${s.flopsSeenPct}%`,
+    `- Preflop Fold Rate: ${s.actualPreflopFoldPct}% vs ${s.recommendedPreflopFoldPct}% recommended for the exact hands/positions dealt`,
+    `- Showdowns Won: ${s.showdownsWon}/${s.showdownsReached} (${s.showdownWinPct}%) | Longest Win Streak: ${s.longestWinStreak} | Peak Stack: ${formatMoney(s.peakStack ?? startingStack)}`,
+    s.biggestPotWon ? `- Biggest Pot Won: ${formatMoney(s.biggestPotWon.amount)} (Hand #${s.biggestPotWon.handNumber}, ${s.biggestPotWon.holeCards}, ${s.biggestPotWon.handLabel})` : '- Biggest Pot Won: None',
+    s.biggestPotLost ? `- Biggest Pot Lost: ${formatMoney(-s.biggestPotLost.loss, { signed: true })} (Hand #${s.biggestPotLost.handNumber}, ${s.biggestPotLost.holeCards})` : '- Biggest Pot Lost: None',
+    s.bestHandMade ? `- Best Hand Made: ${s.bestHandMade.label} (Hand #${s.bestHandMade.handNumber}, ${s.bestHandMade.holeCards})` : '- Best Hand Made: None',
+    '',
+    '## Mistake Breakdown',
+    `- Incorrect calls: ${s.mistakes.incorrect_call} | Incorrect folds: ${s.mistakes.incorrect_fold} | Missed value bets: ${s.mistakes.missed_value} | Unnecessary bluffs: ${s.mistakes.unnecessary_bluff} | Draw mistakes: ${s.mistakes.draw_mistake} | Loose preflop: ${s.mistakes.loose_preflop}`,
+    '',
+    'What are my 2 biggest leaks from these stats and what concrete adjustments should I practice in my next session?'
+  ];
+  return lines.join('\n');
+}
