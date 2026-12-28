@@ -29,7 +29,7 @@ import {
   getPublicTableView
 } from '../js/engine.js';
 import { calculatePotOdds, estimateRangeEquity } from '../js/equity.js';
-import { TABLE_PRESETS, chooseOpponentAction } from '../js/opponents.js';
+import { TABLE_PRESETS, chooseOpponentAction, assignRandomAvatars } from '../js/opponents.js';
 import { evaluateDecision } from '../js/coaching.js';
 import { createInitialStatsState, recordCompletedHand, summarizeStats } from '../js/stats.js';
 import {
@@ -477,4 +477,24 @@ test('Statistics track contextual fold rates, mistakes, and LocalStorage persist
   const afterReset = resetSessionStats(loaded, mockStorage);
   assert.equal(afterReset.stats.session.handsPlayed, 0);
   assert.equal(afterReset.stats.lifetime.handsPlayed, 1);
+});
+
+test('Random avatar assignment selects 5 unique characters with relative SVG paths', () => {
+  const opps = TABLE_PRESETS.casual_home.opponents();
+  const sampleCatalog = [
+    { name: 'Shrek', file: 'SVG/shrek.svg' },
+    { name: 'Grogu', file: 'SVG/grogu.svg' },
+    { name: 'Stitch', file: 'SVG/stitch.svg' },
+    { name: 'Spider-Man', file: 'SVG/spider-man.svg' },
+    { name: 'Yoda', file: 'SVG/yoda.svg' },
+    { name: 'Thor', file: 'SVG/thor.svg' },
+    { name: 'Simba', file: 'SVG/simba.svg' }
+  ];
+  const assigned = assignRandomAvatars(opps, sampleCatalog, createSeededRng(42));
+  assert.equal(assigned.length, 5);
+  assert.equal(new Set(assigned.map((o) => o.name)).size, 5);
+  assert.equal(new Set(assigned.map((o) => o.avatar)).size, 5);
+  for (const o of assigned) {
+    assert.ok(o.avatar.startsWith('./SVG/'));
+  }
 });

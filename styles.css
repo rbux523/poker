@@ -278,17 +278,17 @@ html, body {
   position: absolute;
   pointer-events: auto;
   transform: translate(-50%, -50%);
-  width: 158px;
+  width: 184px;
   z-index: 5;
   transition: opacity 0.2s ease, transform 0.2s ease;
 }
 
 .seat[data-seat="0"] { left: 50%; top: 87%; width: 224px; z-index: 12; }
-.seat[data-seat="1"] { left: 14%; top: 66%; }
-.seat[data-seat="2"] { left: 14%; top: 27%; }
+.seat[data-seat="1"] { left: 15%; top: 66%; }
+.seat[data-seat="2"] { left: 15%; top: 27%; }
 .seat[data-seat="3"] { left: 50%; top: 11%; }
-.seat[data-seat="4"] { left: 86%; top: 27%; }
-.seat[data-seat="5"] { left: 86%; top: 66%; }
+.seat[data-seat="4"] { left: 85%; top: 27%; }
+.seat[data-seat="5"] { left: 85%; top: 66%; }
 
 .seat-card {
   background: rgba(16, 23, 30, 0.92);
@@ -322,6 +322,34 @@ html, body {
 @keyframes activePulse {
   0%, 100% { box-shadow: 0 0 0 2px rgba(242, 201, 109, 0.25), 0 8px 22px rgba(0, 0, 0, 0.5); }
   50% { box-shadow: 0 0 0 5px rgba(242, 201, 109, 0.48), 0 8px 26px rgba(0, 0, 0, 0.6); }
+}
+
+.seat-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.seat-info {
+  flex: 1;
+  min-width: 0;
+}
+
+.seat-avatar {
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+  object-fit: contain;
+  background: radial-gradient(circle at 35% 30%, #ffffff, #e5e8ec);
+  border: 1.5px solid rgba(217, 164, 65, 0.72);
+  padding: 2px;
+  flex-shrink: 0;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.35);
+}
+
+.seat-avatar.sm {
+  width: 28px;
+  height: 28px;
 }
 
 .seat-top {
@@ -1446,15 +1474,17 @@ html, body {
     border-radius: 28px;
   }
 
-  .seat { width: 92px; }
+  .seat { width: 112px; }
   .seat[data-seat="0"] { left: 50%; top: 85%; width: 158px; }
-  .seat[data-seat="1"] { left: 16%; top: 64%; }
-  .seat[data-seat="2"] { left: 16%; top: 27%; }
+  .seat[data-seat="1"] { left: 17%; top: 64%; }
+  .seat[data-seat="2"] { left: 17%; top: 27%; }
   .seat[data-seat="3"] { left: 50%; top: 12%; }
-  .seat[data-seat="4"] { left: 84%; top: 27%; }
-  .seat[data-seat="5"] { left: 84%; top: 64%; }
+  .seat[data-seat="4"] { left: 83%; top: 27%; }
+  .seat[data-seat="5"] { left: 83%; top: 64%; }
 
   .seat-card { padding: 4px 6px; border-radius: 8px; }
+  .seat-row { gap: 5px; }
+  .seat-avatar { width: 24px; height: 24px; padding: 1px; }
   .seat-name { font-size: 10.5px; }
   .seat-pos { font-size: 9px; padding: 1px 4px; }
   .seat-stack { font-size: 10.5px; }
@@ -1510,13 +1540,14 @@ html, body {
 /* Narrow iPhone portrait refinement (375px–430px): extra center breathing room for 5 river cards */
 @media (max-width: 430px) {
   .felt-rail { min-height: 472px; }
-  .seat { width: 84px; }
+  .seat { width: 102px; }
   .seat[data-seat="0"] { top: 86%; width: 152px; }
-  .seat[data-seat="1"] { left: 15%; top: 67%; }
-  .seat[data-seat="2"] { left: 15%; top: 26%; }
+  .seat[data-seat="1"] { left: 16%; top: 67%; }
+  .seat[data-seat="2"] { left: 16%; top: 26%; }
   .seat[data-seat="3"] { left: 50%; top: 11%; }
-  .seat[data-seat="4"] { left: 85%; top: 26%; }
-  .seat[data-seat="5"] { left: 85%; top: 67%; }
+  .seat[data-seat="4"] { left: 84%; top: 26%; }
+  .seat[data-seat="5"] { left: 84%; top: 67%; }
+  .seat-avatar { width: 22px; height: 22px; }
 
   .table-center { top: 46%; width: 68%; }
   .board-cards { gap: 3px; min-height: 52px; }

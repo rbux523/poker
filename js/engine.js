@@ -56,6 +56,7 @@ export function createTableState({
       seat,
       id: p.id || `seat-${seat}`,
       name: p.name,
+      avatar: p.avatar || null,
       isHuman: Boolean(p.isHuman),
       archetype: p.archetype || '',
       profile: p.profile ? { ...p.profile } : null,
@@ -787,6 +788,7 @@ export function getPublicTableView(state, viewerSeat) {
     players: state.players.map((p) => ({
       seat: p.seat,
       name: p.name,
+      avatar: p.avatar || null,
       isHuman: p.isHuman,
       position: p.position,
       stack: p.stack,

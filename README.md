@@ -48,6 +48,8 @@ Coverage includes deck uniqueness, shuffle fairness and seeded reproducibility, 
 ├── index.html            # Application shell, 6-seat table, action dock, review & secondary views
 ├── styles.css            # Independent "Clubroom Felt & Brass" desktop & iPhone-responsive styling
 ├── favicon.svg           # Vector spade emblem
+├── avatars.json          # Character avatar manifest (158 SVGs randomly assigned to opponents each session)
+├── SVG/                  # Character avatar SVG portraits
 ├── js/
 │   ├── deck.js           # 52-card deck, notation helpers, crypto & seeded Fisher-Yates shuffle
 │   ├── evaluator.js      # Best 5-of-7 evaluator, made-hand classifier, draw/dirty-out & board texture analyzer

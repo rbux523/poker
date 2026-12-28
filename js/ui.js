@@ -93,19 +93,27 @@ export function renderTableSeats(container, state, { revealShowdownCards = false
         : '';
 
       const dealerPuck = state.buttonSeat === p.seat ? '<div class="dealer-puck" title="Dealer Button">D</div>' : '';
+      const avatarHtml = p.avatar
+        ? `<img class="seat-avatar" src="${escapeHtml(p.avatar)}" alt="${escapeHtml(p.name)}" decoding="async">`
+        : '';
 
       return `
         <div class="${seatClasses}" data-seat="${p.seat}">
           <div class="seat-cards">${cardsHtml}</div>
           <div class="seat-card">
             ${dealerPuck}
-            <div class="seat-top">
-              <span class="seat-name">${escapeHtml(p.name)}</span>
-              <span class="seat-pos ${posClass}">${escapeHtml(p.position)}</span>
-            </div>
-            <div class="seat-meta">
-              <span class="seat-stack">${p.stack}</span>
-              <span class="seat-style">${escapeHtml(p.isHuman ? 'You' : p.archetype)}</span>
+            <div class="seat-row">
+              ${avatarHtml}
+              <div class="seat-info">
+                <div class="seat-top">
+                  <span class="seat-name">${escapeHtml(p.name)}</span>
+                  <span class="seat-pos ${posClass}">${escapeHtml(p.position)}</span>
+                </div>
+                <div class="seat-meta">
+                  <span class="seat-stack">${p.stack}</span>
+                  <span class="seat-style">${escapeHtml(p.isHuman ? 'You' : p.archetype)}</span>
+                </div>
+              </div>
             </div>
             ${actionBadge}
           </div>
@@ -517,9 +525,12 @@ export function renderSettingsModal(container, draftSettings) {
     .map(
       (opp, idx) => `
       <details class="opponent-editor" ${idx === 0 ? 'open' : ''}>
-        <summary style="cursor:pointer;font-weight:700;font-size:14px;">
-          ${escapeHtml(opp.name)} — <span style="color:var(--brass-bright);font-weight:600;">${escapeHtml(opp.archetype)}</span>
-          <span style="color:var(--text-muted);font-size:12px;margin-left:6px;">(VPIP ${Math.round(opp.profile.vpip * 100)}% / PFR ${Math.round(opp.profile.pfr * 100)}%)</span>
+        <summary style="cursor:pointer;font-weight:700;font-size:14px;display:flex;align-items:center;gap:8px;list-style:none;">
+          ${opp.avatar ? `<img class="seat-avatar sm" src="${escapeHtml(opp.avatar)}" alt="${escapeHtml(opp.name)}">` : ''}
+          <span>
+            ${escapeHtml(opp.name)} — <span style="color:var(--brass-bright);font-weight:600;">${escapeHtml(opp.archetype)}</span>
+            <span style="color:var(--text-muted);font-size:12px;margin-left:6px;">(VPIP ${Math.round(opp.profile.vpip * 100)}% / PFR ${Math.round(opp.profile.pfr * 100)}%)</span>
+          </span>
         </summary>
         <div class="trait-grid">
           ${TRAIT_METADATA.map((t) => {
@@ -577,7 +588,10 @@ export function renderSettingsModal(container, draftSettings) {
     </div>
 
     <div>
-      <h3 style="margin:4px 0 8px;font-size:15px;">Individual Opponent Profiles (Adjusting sets preset to Custom)</h3>
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin:4px 0 8px;">
+        <h3 style="margin:0;font-size:15px;">Individual Opponent Profiles</h3>
+        <button type="button" class="icon-btn accent small" id="btn-shuffle-avatars">Shuffle Character Cast</button>
+      </div>
       <div style="display:flex;flex-direction:column;gap:8px;">${opponentsHtml}</div>
     </div>
   `;

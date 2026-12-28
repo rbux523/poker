@@ -4,7 +4,7 @@
  * They NEVER inspect other players' hole cards or undealt future cards.
  */
 
-import { createDeck, randomFloat } from './deck.js';
+import { createDeck, randomFloat, shuffleDeck } from './deck.js';
 import { classifyMadeHand, analyzeDraws, analyzeBoardTexture } from './evaluator.js';
 import { calculatePotOdds, scoreStartingHand } from './equity.js';
 
@@ -220,8 +220,30 @@ export const TABLE_PRESETS = {
 export function cloneOpponents(list) {
   return list.map((o) => ({
     ...o,
+    avatar: o.avatar || null,
     profile: { ...o.profile }
   }));
+}
+
+/**
+ * Randomly assigns distinct character avatars and names from avatars.json
+ * to the table's simulated opponents without duplicates.
+ */
+export function assignRandomAvatars(opponents, catalog, rng = null) {
+  if (!Array.isArray(catalog) || catalog.length === 0) {
+    return cloneOpponents(opponents);
+  }
+  const pool = shuffleDeck(catalog, rng);
+  return opponents.map((opp, idx) => {
+    const pick = pool[idx % pool.length];
+    const relPath = pick.file?.startsWith('./') ? pick.file : `./${pick.file}`;
+    return {
+      ...opp,
+      name: pick.name || opp.name,
+      avatar: relPath,
+      profile: { ...opp.profile }
+    };
+  });
 }
 
 function clamp(v, lo, hi) {

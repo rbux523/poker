@@ -16,7 +16,7 @@ import {
   dealRemainingBoardPreview
 } from './engine.js';
 import { evaluateBestHand } from './evaluator.js';
-import { chooseOpponentAction, TABLE_PRESETS, cloneOpponents } from './opponents.js';
+import { chooseOpponentAction, TABLE_PRESETS, cloneOpponents, assignRandomAvatars } from './opponents.js';
 import { estimateRangeEquity, estimateActualCardsEquity } from './equity.js';
 import { evaluateHandDecisions } from './coaching.js';
 import { recordCompletedHand, recordDrillDecision } from './stats.js';
@@ -56,6 +56,7 @@ const SPEED_TIMINGS = {
 class PokerTrainerApp {
   constructor() {
     this.persisted = loadPersistedState();
+    this.avatarCatalog = [];
     this.activeView = 'table';
     this.statsScope = 'session';
     this.chartScenarioId = 'rfi_utg';
@@ -90,6 +91,26 @@ class PokerTrainerApp {
     this.bindElements();
     this.bindEvents();
     this.updateTopbarState();
+    this.bootWithRandomCast();
+  }
+
+  async bootWithRandomCast() {
+    try {
+      const res = await fetch('./avatars.json');
+      if (res.ok) {
+        const list = await res.json();
+        if (Array.isArray(list) && list.length > 0) {
+          this.avatarCatalog = list;
+          this.persisted.settings.opponents = assignRandomAvatars(
+            this.persisted.settings.opponents,
+            this.avatarCatalog
+          );
+          this.preflopSession = this.createNewPreflopSession();
+        }
+      }
+    } catch {
+      // Fallback to built-in names if avatars.json is unavailable
+    }
     this.initTableAndDeal();
   }
 
@@ -728,6 +749,7 @@ class PokerTrainerApp {
         const won = (st.showdown?.payouts?.[p.seat] || 0) > 0;
         return `
           <div class="showdown-player-pill ${won ? 'winner' : ''}">
+            ${p.avatar ? `<img class="seat-avatar sm" src="${escapeHtml(p.avatar)}" alt="${escapeHtml(p.name)}">` : ''}
             <div style="display:flex;gap:4px;">${p.holeCards.map((c) => renderCardHtml(c, { size: 'sm' })).join('')}</div>
             <div>
               <strong>${escapeHtml(p.name)}</strong> <span style="color:var(--text-muted);font-size:11px;">(${escapeHtml(p.position)})</span>
@@ -1333,10 +1355,26 @@ class PokerTrainerApp {
       const id = e.target.value;
       this.draftSettings.presetId = id;
       if (id !== 'custom' && TABLE_PRESETS[id]) {
-        this.draftSettings.opponents = TABLE_PRESETS[id].opponents();
+        // Preserve current character avatars/names when switching table style preset
+        const nextOpps = TABLE_PRESETS[id].opponents();
+        this.draftSettings.opponents = nextOpps.map((o, i) => ({
+          ...o,
+          name: this.draftSettings.opponents[i]?.name || o.name,
+          avatar: this.draftSettings.opponents[i]?.avatar || null
+        }));
       }
       this.renderDraftSettings();
     });
+
+    const shuffleBtn = document.getElementById('btn-shuffle-avatars');
+    if (shuffleBtn) {
+      shuffleBtn.addEventListener('click', () => {
+        if (this.avatarCatalog.length) {
+          this.draftSettings.opponents = assignRandomAvatars(this.draftSettings.opponents, this.avatarCatalog);
+          this.renderDraftSettings();
+        }
+      });
+    }
 
     this.el.settingsBody.querySelectorAll('input[data-opp-idx]').forEach((slider) => {
       slider.addEventListener('input', () => {
