@@ -171,6 +171,27 @@ export const STRATEGY_SOURCES = {
     title: 'r/poker — Limping Strategy in Live Low-Stakes Poker',
     url: 'https://www.reddit.com/r/poker/comments/13glp32/',
     summary: 'Debate over raise-or-fold discipline vs selective overlimping in live low-stakes games.'
+  },
+  reddit_home_game_preflop: {
+    id: 'reddit_home_game_preflop',
+    category: 'Community Discussion (Supplemental)',
+    title: 'r/poker — Preflop Strategy in Loose, Passive Home Games',
+    url: 'https://www.reddit.com/r/poker/comments/c4fydr/',
+    summary: 'Anecdotal home-game discussion on raising strong hands for value while limping speculative pairs, suited connectors, and suited aces cheaply.'
+  },
+  reddit_sc_limp_tables: {
+    id: 'reddit_sc_limp_tables',
+    category: 'Community Discussion (Supplemental)',
+    title: 'r/poker — Adjusting Suited Connector Strategy at Limp-Heavy Tables',
+    url: 'https://www.reddit.com/r/poker/comments/12dwch7/',
+    summary: 'Community discussion on seeing cheap multiway flops with suited connectors when raises rarely thin the field.'
+  },
+  reddit_family_pots: {
+    id: 'reddit_family_pots',
+    category: 'Community Discussion (Supplemental)',
+    title: 'r/poker — Beating Home Games With Lots of Limpers and Family Pots',
+    url: 'https://www.reddit.com/r/poker/comments/e9d4l4/',
+    summary: 'Practical tips for family-pot home games: nut-making speculative hands preflop, relentless value betting when you connect, and disciplined folds when you miss.'
   }
 };
 

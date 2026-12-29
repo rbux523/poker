@@ -655,8 +655,8 @@ export function renderReferenceView(container, { scenarioId = 'rfi_utg', selecte
           <label for="chart-scenario-select" style="font-size:13px;font-weight:700;">Situation:</label>
           <select id="chart-scenario-select" class="select-input">${scenarioOptions}</select>
           <div class="legend-row">
-            <span><span class="legend-swatch" style="background:#1e7c52;"></span>Raise / Iso / 3-Bet</span>
-            <span><span class="legend-swatch" style="background:#26608a;"></span>Call / Complete / Check</span>
+            <span><span class="legend-swatch" style="background:#1e7c52;"></span>Raise for Value</span>
+            <span><span class="legend-swatch" style="background:#26608a;"></span>Speculative Limp / Overlimp / Call</span>
             <span><span class="legend-swatch" style="background:#1d252e;border:1px solid #455;"></span>Fold</span>
           </div>
         </div>

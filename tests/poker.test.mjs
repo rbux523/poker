@@ -3290,3 +3290,86 @@ test('TAG session review regressions: river check-fold rate, VPIP/PFR/flops-seen
   assert.ok(['likely_mistake', 'significant_mistake'].includes(h48CallRev.assessment), `Calling Hand #48 turn bet + caller should be a mistake (not marginal), got ${h48CallRev.assessment}`);
   assert.ok(/vulnerable|non-nut|higher/i.test(h48CallRev.explanation));
 });
+
+test('Casual Home Game 3-tier preflop strategy: Raise for Value, Speculative Limp/Overlimp, and Fold (plus TAG-table contrast)', () => {
+  const casualOpps = TABLE_PRESETS.casual_home.opponents();
+  const tagOpps = TABLE_PRESETS.tight_aggressive.opponents();
+
+  const makeSnap = ({ pos, cards, limpers = 0, raises = 0, toCall = 10, pot = 15, opps = casualOpps, behindCount = 3, stack = 1000, chosen }) => ({
+    decisionIndex: 0,
+    street: 'preflop',
+    heroSeat: 0,
+    heroPosition: pos,
+    heroCards: parseCards(cards),
+    board: [],
+    pot,
+    toCall,
+    effectiveToCall: toCall,
+    currentBet: toCall,
+    heroStack: stack,
+    bigBlind: 10,
+    smallBlind: 5,
+    effectiveStack: stack,
+    limpersBefore: limpers,
+    raisesBefore: raises,
+    opponentsInHand: opps.map((o, i) => ({ ...o, seat: i + 1, preflopAction: i < limpers ? 'limp' : 'none' })),
+    playersLeftToAct: opps.slice(0, behindCount).map((o, i) => ({ ...o, seat: i + 1 })),
+    streetActions: Array.from({ length: limpers }, (_, i) => ({ street: 'preflop', seat: i + 1, type: 'limp', amount: 10, toAmount: 10 })),
+    legalActions: { canFold: true, canCall: true, canRaise: true },
+    chosenAction: chosen
+  });
+
+  // 1. Raise for Value tier: AA–TT, strong broadways, strong suited Aces still strictly prefer Raise (never limp!)
+  for (const cards of ['As Ah', 'Ts Td', 'As Qd', 'Ks Qs']) {
+    const rev = evaluateDecision(makeSnap({ pos: 'HJ', cards, limpers: 2, pot: 35, behindCount: 3, chosen: { type: 'raise', amount: 50, toAmount: 50 } }));
+    assert.equal(rev.recommendedAction, 'raise', `${cards} must Raise for Value over 2 limpers`);
+    assert.equal(rev.assessment, 'good');
+  }
+
+  // 2. Speculative Limp / Overlimp tier in Casual Home Game:
+  // Small pairs (22–66), suited connectors (54s–T9s), suited Aces (A2s–A9s), suited one-gappers (64s–T8s), marginal suited broadways
+  const specUnopenedHJ = [
+    ['4s 4d', 'HJ', 'good'],
+    ['6s 5s', 'HJ', 'good'],
+    ['6h 4h', 'HJ', 'good'],
+    ['As 4s', 'HJ', 'good'],
+    ['Ts 9s', 'CO', 'reasonable'], // Raise preferred, Speculative Limp accepted!
+    ['6s 5s', 'UTG', 'reasonable'] // Fold preferred UTG, Speculative Limp accepted in passive home game!
+  ];
+  for (const [cards, pos, expectedMin] of specUnopenedHJ) {
+    const rev = evaluateDecision(makeSnap({ pos, cards, limpers: 0, pot: 15, behindCount: pos === 'UTG' ? 5 : pos === 'HJ' ? 4 : 3, chosen: { type: 'limp', amount: 10, toAmount: 10 } }));
+    assert.ok(['good', 'reasonable'].includes(rev.assessment), `Speculative limp with ${cards} from ${pos} in Casual Home Game should be good/reasonable (expected ${expectedMin}), got ${rev.assessment}`);
+    assert.equal(rev.assessmentMeta.isMistake, false);
+  }
+
+  // Overlimping speculative hands behind limpers (including 64s one-gapper & J9s marginal suited broadway)
+  for (const cards of ['3s 3c', '5h 4h', '6d 4d', 'As 3s', 'Js 9s']) {
+    const rev = evaluateDecision(makeSnap({ pos: 'BTN', cards, limpers: 2, pot: 35, behindCount: 2, chosen: { type: 'limp', amount: 10, toAmount: 10 } }));
+    assert.equal(rev.recommendedAction, 'call', `${cards} on BTN vs 2 passive limpers should prefer Overlimp`);
+    assert.ok(/Overlimp/i.test(rev.recommendedLabel), `Expected Overlimp label, got ${rev.recommendedLabel}`);
+    assert.equal(rev.assessment, 'good');
+  }
+
+  // 3. Fold tier: disconnected weak offsuit junk (72o, J3o, Q4o) & dominated weak offsuit Aces (A6o) STILL strictly fold!
+  for (const cards of ['7h 2d', 'Jc 3s', 'Qd 4c', 'Ah 6c']) {
+    const limpRev = evaluateDecision(makeSnap({ pos: 'HJ', cards, limpers: 2, pot: 35, behindCount: 3, chosen: { type: 'limp', amount: 10, toAmount: 10 } }));
+    assert.equal(limpRev.recommendedAction, 'fold', `${cards} must still Fold even in Casual Home Game`);
+    assert.equal(limpRev.assessmentMeta.isMistake, true, `Limping ${cards} must still be graded a mistake`);
+  }
+
+  // 4. Speculative hands facing real aggression / unfavorable price STILL fold!
+  const specVsBigRaise = evaluateDecision(makeSnap({
+    pos: 'HJ', cards: '6h 4h', limpers: 0, raises: 1, toCall: 40, pot: 55, behindCount: 3, stack: 500,
+    chosen: { type: 'fold', amount: 0, toAmount: 0 }
+  }));
+  assert.equal(specVsBigRaise.recommendedAction, 'fold', '64s facing a 4 BB raise with 50 BB stacks should Fold');
+  assert.equal(specVsBigRaise.assessment, 'good');
+
+  // 5. Table-type adaptation: at a Tight-Aggressive table (higher PFR behind), open-limping 64s/44 is NOT encouraged!
+  const tagLimp = evaluateDecision(makeSnap({
+    pos: 'HJ', cards: '6h 4h', limpers: 0, pot: 15, opps: tagOpps, behindCount: 4,
+    chosen: { type: 'limp', amount: 10, toAmount: 10 }
+  }));
+  assert.equal(tagLimp.recommendedAction, 'fold', 'At a Tight-Aggressive table, 64s HJ unopened should Fold (not open-limp)');
+  assert.equal(tagLimp.assessmentMeta.isMistake, true);
+});

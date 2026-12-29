@@ -12,8 +12,8 @@ import { getAllSources } from './sources.js';
 export const CHART_SCENARIOS = [
   {
     id: 'rfi_utg',
-    label: 'Unopened — UTG (6-Handed)',
-    ruleSummary: 'First to act with 5 players behind you. Focus on strong pairs (77+), strong broadways (AJo+ baseline, ATo borderline), and suited Aces/Kings that dominate loose calling ranges. Avoid weak offsuit Aces (A9o-) and low offsuit connectors (98o-).',
+    label: 'Unopened — UTG (6-Handed Home Game)',
+    ruleSummary: 'Three casual home-game categories: Raise strong value hands (77+, AJo+, KQo, suited broadways), selectively limp deep-stack speculative hands (22–55, suited connectors, suited Aces A2s–A8s) when players behind rarely raise, and fold disconnected weak offsuit junk (72o, J3o, A9o, 98o).',
     buildSnapshot: (heroCards, opps) => ({
       street: 'preflop', heroPosition: 'UTG', heroCards, pot: 15, toCall: 10, currentBet: 10,
       bigBlind: 10, smallBlind: 5, effectiveStack: 1000, limpersBefore: 0, raisesBefore: 0,
@@ -23,7 +23,7 @@ export const CHART_SCENARIOS = [
   {
     id: 'rfi_hj',
     label: 'Unopened — HJ (Middle Position)',
-    ruleSummary: 'Four players left to act. Widen into medium pairs (55+), suited Aces, suited broadways, and playable broadways like ATo+ and KJo+.',
+    ruleSummary: 'Raise strong value hands (66+, ATo+, KJo+, suited broadways, strong suited Aces), selectively limp deep-stack speculative pairs/suited connectors/one-gappers in passive home games, and fold weak offsuit hands.',
     buildSnapshot: (heroCards, opps) => ({
       street: 'preflop', heroPosition: 'HJ', heroCards, pot: 15, toCall: 10, currentBet: 10,
       bigBlind: 10, smallBlind: 5, effectiveStack: 1000, limpersBefore: 0, raisesBefore: 0,
@@ -63,7 +63,7 @@ export const CHART_SCENARIOS = [
   {
     id: 'vs_multi_limpers_btn',
     label: 'Vs 3 Limpers — Button (Home Game)',
-    ruleSummary: 'Tighten your isolation raises to strong linear value hands (sized ~5–6 BB over 3 limpers). Overlimp deep-stack nut-making hands (small pairs, suited Aces, suited connectors) in position; fold dominated offsuit junk like A6o.',
+    ruleSummary: 'Raise strong linear value hands (~5–6 BB over 3 limpers). Speculatively overlimp deep-stack nut-making hands (22–66, 54s–T9s, A2s–A9s, 64s–T8s, marginal suited broadways) cheaply in position; fold dominated offsuit junk like A6o, J3o, and 72o.',
     buildSnapshot: (heroCards, opps) => ({
       street: 'preflop', heroPosition: 'BTN', heroCards, pot: 45, toCall: 10, currentBet: 10,
       bigBlind: 10, smallBlind: 5, effectiveStack: 1000, limpersBefore: 3, raisesBefore: 0,
