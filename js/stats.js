@@ -102,7 +102,7 @@ export function recordCompletedHand(statsState, {
   const reachedShowdown = Boolean(!hero.folded && handState.showdown && !handState.showdown.uncontested);
 
   let heroHandEval = handState.showdown?.evaluations?.[heroSeat] || null;
-  if (!heroHandEval && !hero.folded && hero.holeCards?.length === 2 && handState.board?.length >= 5) {
+  if (!heroHandEval && !hero.folded && hero.holeCards?.length === 2 && handState.board?.length >= 3) {
     heroHandEval = evaluateBestHand([...hero.holeCards, ...handState.board]);
   }
   const holeLabel = hero.holeCards?.length === 2 ? formatCards(hero.holeCards) : '';
@@ -564,11 +564,12 @@ export function summarizeStats(bucket) {
     });
   }
   if (bucket.handsPlayed >= 5) {
+    const isPassiveLowPfr = vpipPct <= 26 && pfrPct < 10 && vpipPfrGap >= 6 && foldDiff > -8;
     if ((bucket.mistakes.loose_preflop || 0) >= 3 && foldDiff <= -8) {
       sessionInsights.push({
         key: 'too_loose_preflop',
         label: 'Playing too many weak hands',
-        detail: `Preflop fold rate (${actualPreflopFoldPct}%) is below the ${recommendedPreflopFoldPct}% recommended for your exact spots with ${bucket.mistakes.loose_preflop} loose preflop errors—trim disconnected offsuit junk while keeping speculative suited/pair overlimps.`
+        detail: `Preflop fold rate (${actualPreflopFoldPct}%) is well below the ${recommendedPreflopFoldPct}% recommended for your exact spots with ${bucket.mistakes.loose_preflop} loose preflop errors—trim disconnected offsuit junk while keeping speculative suited/pair overlimps.`
       });
     } else if (foldDiff <= -8) {
       sessionInsights.push({
@@ -586,7 +587,7 @@ export function summarizeStats(bucket) {
       sessionInsights.push({
         key: 'appropriate_discipline_low_vpip',
         label: 'Appropriate discipline on a tight card run',
-        detail: `Your VPIP (${vpipPct}%) sits below the 20–30% long-term Casual Home Game benchmark, but your folds closely matched the ${recommendedPreflopFoldPct}% recommended for the exact hands dealt—stay patient rather than forcing weak hands.`
+        detail: `Your VPIP (${vpipPct}%) sits below the ~25–30% long-term Casual Home Game benchmark, but your folds closely matched the ${recommendedPreflopFoldPct}% recommended for the exact hands dealt—stay patient rather than forcing weak hands.`
       });
     }
     if (missedSpeculativeOverlimps >= 2) {
@@ -603,11 +604,11 @@ export function summarizeStats(bucket) {
         detail: `You missed ${missedValueRaises} preflop raises with strong hands—raise strong pairs and broadways for value against wide home-game callers.`
       });
     }
-    if (vpipPct <= 24 && pfrPct < 12 && vpipPfrGap >= 6 && (strategicOverlimps < 3 || missedValueRaises >= 1)) {
+    if (isPassiveLowPfr || (vpipPct <= 24 && pfrPct < 12 && vpipPfrGap >= 6 && (strategicOverlimps < 3 || missedValueRaises >= 1))) {
       sessionInsights.push({
         key: 'insufficient_aggression',
-        label: 'Insufficient preflop aggression (too passive, not too loose)',
-        detail: `VPIP ${vpipPct}% / PFR ${pfrPct}% (Casual Home Game long-term benchmark: ~20–30% VPIP with ~25% center and selective value raising). Don't fold even more—raise more of your strong hands for value while reserving overlimps for speculative hands.`
+        label: 'Raise more of your strong hands (low PFR, not over-playing)',
+        detail: `VPIP ${vpipPct}% / PFR ${pfrPct}% (flexible Casual Home Game benchmarks: ~25–30% VPIP and ~10–15% PFR, not mandatory targets). Your overall fold rate (${actualPreflopFoldPct}% vs ${recommendedPreflopFoldPct}%) is reasonable—the main adjustment is raising more of your stronger hands for value rather than limping passively.`
       });
     } else if ((bucket.mistakes.open_limp || 0) + (bucket.mistakes.overlimp_mistake || 0) >= 2) {
       sessionInsights.push({
@@ -808,11 +809,11 @@ export function summarizeStats(bucket) {
     missedSpeculativeOverlimps,
     missedValueRaises,
     tagBenchmarks: {
-      vpipRange: '20–30%',
+      vpipRange: '25–30%',
       vpipCenter: '25%',
-      pfrRange: '13–20%',
+      pfrRange: '10–15%',
       vpipDefinition: 'VPIP measures voluntary preflop entries (calls, limps, SB completions, raises)—not 100% minus preflop fold rate (free BB checks count toward Flops Seen, not VPIP).',
-      note: 'Approximate long-term Casual Home Game educational benchmarks (<15% potentially restrictive, 15–20% conservative, 20–30% recommended with ~25% center, 30–35% looser, >35% increasingly loose). Never play extra hands just to hit a number.'
+      note: 'Approximate flexible Casual Home Game educational benchmarks (~25–30% VPIP, ~10–15% PFR, within the broader 20–30% recommended training band). Never play extra hands just to hit a number.'
     },
     sessionInsights,
     flopsSeenPct,

@@ -595,11 +595,29 @@ export function classifyMadeHand(holeCards, board) {
         }
       }
     } else {
-      // Hero paired BOTH hole cards with the board
+      // Hero paired BOTH hole cards with the board — distinguish Top Two, Top & Low, Intermediate, and Bottom Two Pair!
       const isTopTwo = hiPair === uniqueBoardRanks[0] && loPair === uniqueBoardRanks[1];
-      detailedCategory = isTopTwo ? 'Top Two Pair' : 'Two Pair';
-      subType = isTopTwo ? 'top_two_pair' : 'two_pair';
-      strengthTier = 'strong';
+      const isTopAndOther = !isTopTwo && hiPair === uniqueBoardRanks[0];
+      const isBottomTwo =
+        uniqueBoardRanks.length >= 4 &&
+        hiPair <= uniqueBoardRanks[uniqueBoardRanks.length - 2];
+      if (isTopTwo) {
+        detailedCategory = 'Top Two Pair';
+        subType = 'top_two_pair';
+        strengthTier = 'strong';
+      } else if (isTopAndOther) {
+        detailedCategory = 'Top & Low Two Pair';
+        subType = 'top_and_other_two_pair';
+        strengthTier = 'strong';
+      } else if (isBottomTwo) {
+        detailedCategory = 'Bottom Two Pair';
+        subType = 'bottom_two_pair';
+        strengthTier = 'medium';
+      } else {
+        detailedCategory = 'Two Pair';
+        subType = 'two_pair';
+        strengthTier = 'strong';
+      }
     }
   } else if (best.category === 1) {
     const pairRank = best.tiebreakers[0];

@@ -1158,7 +1158,7 @@ export function buildAiSessionSummary({
       const acc = d.total ? `${Math.round((d.accurate / d.total) * 100)}%` : '—';
       return `- ${st.toUpperCase()}: ${d.accurate}/${d.total} solid (${acc}) | Fold rate: ${s.streetFoldPct[st]}%`;
     }),
-    `- Mistakes: Incorrect calls ${s.mistakes.incorrect_call} | Incorrect folds ${s.mistakes.incorrect_fold} | Missed value ${s.mistakes.missed_value} | Unnecessary bluffs ${s.mistakes.unnecessary_bluff} | Draw mistakes ${s.mistakes.draw_mistake} | Loose preflop ${s.mistakes.loose_preflop} | Open-limps ${s.mistakes.open_limp} | Overlimp mistakes ${s.mistakes.overlimp_mistake || 0} | Overvalued pairs ${s.mistakes.overvalued_pair}`
+    `- Mistakes (non-overlapping call vs limp tags): Incorrect calls vs raises/bets ${s.mistakes.incorrect_call} | Incorrect folds ${s.mistakes.incorrect_fold} | Missed value ${s.mistakes.missed_value} | Unnecessary bluffs ${s.mistakes.unnecessary_bluff} | Draw mistakes ${s.mistakes.draw_mistake} | Open-limps ${s.mistakes.open_limp} | Overlimp mistakes ${s.mistakes.overlimp_mistake || 0} (overlapping loose preflop tag: ${s.mistakes.loose_preflop}) | Overvalued pairs ${s.mistakes.overvalued_pair}`
   ];
 
   const posEntries = Object.entries(s.byPosition || {});

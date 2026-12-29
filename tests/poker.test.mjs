@@ -3193,9 +3193,9 @@ test('TAG session review regressions: river check-fold rate, VPIP/PFR/flops-seen
   const tpSum = summarizeStats(mockTightPassive);
   assert.ok(tpSum.sessionInsights.some((x) => x.key === 'insufficient_aggression'), 'Low VPIP + low PFR must diagnose insufficient preflop aggression');
   assert.ok(/small sample/i.test(tpSum.foldContextNote), '63-hand session must include small-sample caveat');
-  assert.equal(tpSum.tagBenchmarks.vpipRange, '20–30%');
+  assert.equal(tpSum.tagBenchmarks.vpipRange, '25–30%');
   assert.equal(tpSum.tagBenchmarks.vpipCenter, '25%');
-  assert.equal(tpSum.tagBenchmarks.pfrRange, '13–20%');
+  assert.equal(tpSum.tagBenchmarks.pfrRange, '10–15%');
 
   // 3. Sections 2 & 3: Preflop TAG ranges against 78% VPIP loose-passive limpers
   // ATo & KJo in HJ vs ultra-loose limper -> Raise preferred (Fold still accepted)
@@ -3702,4 +3702,147 @@ test('61-hand session feedback regressions: preflop severity (Hands #6/#51/#55),
   const widerSum = summarizeStats(widerMarginalBucket);
   assert.ok(!/entering too many weak pots/i.test(widerSum.foldContextNote), 'Higher participation via marginal calls without trash leaks should not automatically say "entering too many weak pots"');
   assert.ok(widerSum.sessionInsights.some((x) => x.key === 'marginal_preflop_entries'));
+});
+
+test('73-hand session regressions: Hand #59 bottom two pair + equity guard, Hands #6/#36 SB K5o/Q8o, Hand #62 CO JTo overlimp, Hand #61 uncontested full house, & non-double-counted mistake tags', () => {
+  const opps = TABLE_PRESETS.casual_home.opponents();
+  const makeOpp = (idx, seat, pos, extra = {}) => ({
+    seat,
+    name: opps[idx].name,
+    position: pos,
+    stack: 900,
+    allIn: false,
+    archetype: opps[idx].archetype,
+    profile: { ...opps[idx].profile, vpip: 0.78, pfr: 0.03, limpFreq: 0.70, bluffFreq: 0.05 },
+    preflopAction: 'limp',
+    preflopBetLevel: 1,
+    ...extra
+  });
+
+  // 1. Two-pair classification hierarchy on K-6-3-5-Q
+  const board59 = parseCards('Kd 6c 3s 5h Qs');
+  assert.equal(classifyMadeHand(parseCards('Kc Qd'), board59).subType, 'top_two_pair');
+  assert.equal(classifyMadeHand(parseCards('Kc 5d'), board59).subType, 'top_and_other_two_pair');
+  assert.equal(classifyMadeHand(parseCards('5d 3c'), board59).subType, 'bottom_two_pair');
+  assert.equal(classifyMadeHand(parseCards('5d 3c'), board59).detailedCategory, 'Bottom Two Pair');
+
+  // 2. Hand #59 Turn: 53o on K-6-3-5 facing passive turn raise -> folding is defensible (good/reasonable/uncertain)
+  const h59TurnActs = [
+    { street: 'turn', seat: 0, name: 'You', type: 'bet', amount: 60, toAmount: 60, potBefore: 100 },
+    { street: 'turn', seat: 1, name: 'Marcus', type: 'raise', amount: 180, toAmount: 180, potBefore: 160 }
+  ];
+  const h59TurnFold = evaluateDecision({
+    decisionIndex: 1, street: 'turn', heroSeat: 0, heroPosition: 'BB',
+    heroCards: parseCards('5d 3c'), board: parseCards('Kd 6c 3s 5h'),
+    pot: 340, toCall: 120, effectiveToCall: 120, currentBet: 180, heroCurrentBet: 60,
+    heroStack: 840, bigBlind: 10, effectiveStack: 840,
+    potBeforeOriginalBet: 100, originalBetSize: 60, originalBetPctOfPot: 60,
+    streetCallersAfterLastAgg: 0, activeOpponentCount: 1, playersInHandCount: 2,
+    opponentsInHand: [makeOpp(0, 1, 'CO')], playersLeftToAct: [],
+    streetActions: h59TurnActs, allActionsSoFar: h59TurnActs, lastAggressor: h59TurnActs[1],
+    legalActions: { canFold: true, canCall: true, canRaise: true },
+    chosenAction: { type: 'fold', amount: 0, toAmount: 60 }
+  });
+  assert.ok(['good', 'reasonable', 'uncertain'].includes(h59TurnFold.assessment), `Folding bottom two pair to a passive turn raise should be defensible, got ${h59TurnFold.assessment}`);
+  assert.notEqual(h59TurnFold.recommendedAction, 'raise');
+
+  // 3. Hand #59 River: 53o on K-6-3-5-Q after passive turn raise + 65% river bet (low equity vs 28.3% required) -> Fold preferred, NEVER raise or grade fold as significant_mistake!
+  const h59RivActs = [
+    ...h59TurnActs,
+    { street: 'turn', seat: 0, name: 'You', type: 'call', amount: 120, toAmount: 180, potBefore: 340 },
+    { street: 'river', seat: 1, name: 'Marcus', type: 'bet', amount: 300, toAmount: 300, potBefore: 460 }
+  ];
+  const h59RivFold = evaluateDecision({
+    decisionIndex: 2, street: 'river', heroSeat: 0, heroPosition: 'BB',
+    heroCards: parseCards('5d 3c'), board: board59,
+    pot: 760, toCall: 300, effectiveToCall: 300, currentBet: 300,
+    heroStack: 720, bigBlind: 10, effectiveStack: 720,
+    potBeforeOriginalBet: 460, originalBetSize: 300, originalBetPctOfPot: 65.2,
+    streetCallersAfterLastAgg: 0, activeOpponentCount: 1, playersInHandCount: 2,
+    opponentsInHand: [makeOpp(0, 1, 'CO')], playersLeftToAct: [],
+    streetActions: [h59RivActs[3]], allActionsSoFar: h59RivActs, lastAggressor: h59RivActs[3],
+    legalActions: { canFold: true, canCall: true, canRaise: true },
+    chosenAction: { type: 'fold', amount: 0, toAmount: 0 }
+  });
+  assert.equal(h59RivFold.recommendedAction, 'fold', 'Hand #59 River: bottom two pair facing passive turn raise + 65% river bet must prefer Fold (never Raise!)');
+  assert.equal(h59RivFold.assessment, 'good');
+  assert.ok(!h59RivFold.acceptableActions.includes('raise'));
+
+  // 4. Hands #6 (K5o SB 9:1 vs 3 limpers) & #36 (Q8o SB 11:1 vs 4 limpers) -> marginal (NOT significant_mistake!)
+  const h6K5o = evaluateDecision({
+    decisionIndex: 0, street: 'preflop', heroSeat: 0, heroPosition: 'SB',
+    heroCards: parseCards('Kd 5c'), board: [], pot: 45, toCall: 5, effectiveToCall: 5, currentBet: 10, heroCurrentBet: 5,
+    heroStack: 995, bigBlind: 10, smallBlind: 5, effectiveStack: 1000, limpersBefore: 3, raisesBefore: 0,
+    opponentsInHand: [makeOpp(0, 1, 'UTG'), makeOpp(1, 2, 'HJ'), makeOpp(2, 3, 'CO'), makeOpp(3, 4, 'BB')],
+    playersLeftToAct: [makeOpp(3, 4, 'BB')],
+    streetActions: [1, 2, 3].map((s) => ({ street: 'preflop', seat: s, type: 'limp', amount: 10, toAmount: 10 })),
+    legalActions: { canFold: true, canCall: true, canRaise: true },
+    chosenAction: { type: 'limp', amount: 5, toAmount: 10 }
+  });
+  assert.equal(h6K5o.assessment, 'marginal', `Hand #6 K5o SB 9:1 should be marginal, got ${h6K5o.assessment}`);
+
+  const h36Q8o = evaluateDecision({
+    decisionIndex: 0, street: 'preflop', heroSeat: 0, heroPosition: 'SB',
+    heroCards: parseCards('Qd 8c'), board: [], pot: 55, toCall: 5, effectiveToCall: 5, currentBet: 10, heroCurrentBet: 5,
+    heroStack: 995, bigBlind: 10, smallBlind: 5, effectiveStack: 1000, limpersBefore: 4, raisesBefore: 0,
+    opponentsInHand: [makeOpp(0, 1, 'UTG'), makeOpp(1, 2, 'HJ'), makeOpp(2, 3, 'CO'), makeOpp(3, 4, 'BTN'), makeOpp(4, 5, 'BB')],
+    playersLeftToAct: [makeOpp(4, 5, 'BB')],
+    streetActions: [1, 2, 3, 4].map((s) => ({ street: 'preflop', seat: s, type: 'limp', amount: 10, toAmount: 10 })),
+    legalActions: { canFold: true, canCall: true, canRaise: true },
+    chosenAction: { type: 'limp', amount: 5, toAmount: 10 }
+  });
+  assert.equal(h36Q8o.assessment, 'marginal', `Hand #36 Q8o SB 11:1 should be marginal, got ${h36Q8o.assessment}`);
+
+  // 5. Hand #62: JTo from CO facing 1 loose limper -> Overlimp is reasonable/uncertain (Good alternative, NOT marginal!)
+  const h62JTo = evaluateDecision({
+    decisionIndex: 0, street: 'preflop', heroSeat: 0, heroPosition: 'CO',
+    heroCards: parseCards('Jd Tc'), board: [], pot: 25, toCall: 10, effectiveToCall: 10, currentBet: 10,
+    heroStack: 1000, bigBlind: 10, smallBlind: 5, effectiveStack: 1000, limpersBefore: 1, raisesBefore: 0,
+    opponentsInHand: [makeOpp(0, 1, 'UTG'), makeOpp(1, 2, 'BTN'), makeOpp(2, 3, 'SB'), makeOpp(3, 4, 'BB')],
+    playersLeftToAct: [makeOpp(1, 2, 'BTN'), makeOpp(2, 3, 'SB'), makeOpp(3, 4, 'BB')],
+    streetActions: [{ street: 'preflop', seat: 1, type: 'limp', amount: 10, toAmount: 10 }],
+    legalActions: { canFold: true, canCall: true, canRaise: true },
+    chosenAction: { type: 'limp', amount: 10, toAmount: 10 }
+  });
+  assert.ok(['good', 'reasonable', 'uncertain'].includes(h62JTo.assessment), `Hand #62 JTo CO overlimp vs 1 loose limper should be accepted (not marginal), got ${h62JTo.assessment}`);
+
+  // 6. Item 5a: Preflop loose limp mistakes do NOT double-count into `incorrect_call`!
+  const trashLimp = evaluateDecision({
+    decisionIndex: 0, street: 'preflop', heroSeat: 0, heroPosition: 'HJ',
+    heroCards: parseCards('7h 2d'), board: [], pot: 25, toCall: 10, effectiveToCall: 10, currentBet: 10,
+    heroStack: 1000, bigBlind: 10, smallBlind: 5, effectiveStack: 1000, limpersBefore: 1, raisesBefore: 0,
+    opponentsInHand: [makeOpp(0, 1, 'UTG'), makeOpp(1, 2, 'CO'), makeOpp(2, 3, 'BTN')],
+    playersLeftToAct: [makeOpp(1, 2, 'CO'), makeOpp(2, 3, 'BTN')],
+    streetActions: [{ street: 'preflop', seat: 1, type: 'limp', amount: 10, toAmount: 10 }],
+    legalActions: { canFold: true, canCall: true, canRaise: true },
+    chosenAction: { type: 'limp', amount: 10, toAmount: 10 }
+  });
+  assert.ok(trashLimp.mistakeTags.includes('overlimp_mistake'));
+  assert.ok(!trashLimp.mistakeTags.includes('incorrect_call'), 'Preflop limp mistakes must NOT inflate incorrect_call count');
+
+  // 7. Item 5b: Hand #61 — Full house with 77 won UNCONTESTED on flop/turn (3-4 board cards) MUST record as bestHandMade!
+  let st = createInitialStatsState();
+  st = recordCompletedHand(st, {
+    handState: {
+      handNumber: 61,
+      board: parseCards('7s 9d 9c 2h'), // 4 cards (won uncontested on the turn!)
+      players: [{ seat: 0, isHuman: true, name: 'You', totalBet: 40, stack: 1040, folded: false, holeCards: parseCards('7h 7d') }],
+      actions: [{ street: 'turn', seat: 0, type: 'bet', amount: 40 }],
+      showdown: { uncontested: true, payouts: { 0: 80 } }
+    },
+    reviews: [],
+    snapshots: []
+  });
+  assert.ok(/Full House/i.test(st.session.bestHandMade?.label || ''), `Uncontested turn Full House with 77 must be recorded in bestHandMade, got ${st.session.bestHandMade?.label}`);
+
+  // 8. Item 4: 73-hand session (21.9% VPIP, 5.5% PFR, 68.5% fold vs 71.2% rec) gives non-contradictory diagnostic (no simultaneous too_loose + don't fold more!)
+  const s73 = summarizeStats({
+    ...createInitialStatsState().session,
+    handsPlayed: 73, vpipHands: 16, pfrHands: 4, flopsSeen: 23,
+    preflopHands: 73, preflopFolds: 50, preflopRecommendedFolds: 52,
+    totalDecisions: 95, accurateDecisions: 86,
+    mistakes: { ...createInitialStatsState().session.mistakes, loose_preflop: 3 }
+  });
+  assert.ok(s73.sessionInsights.some((x) => x.key === 'insufficient_aggression'));
+  assert.ok(!s73.sessionInsights.some((x) => x.key === 'too_loose_preflop'), 'Must not emit contradictory too_loose_preflop when fold rate is within 3% of recommended and PFR is 5.5%');
 });
