@@ -408,7 +408,9 @@ export function recommendPreflopStrategy(snapshot, { rangeEquity = null } = {}) 
 
   const isEarly = pos === 'UTG' || pos === 'LJ';
   const isMiddle = pos === 'HJ';
-  const isLate = pos === 'CO' || pos === 'BTN' || pos === 'BTN/SB';
+  const isCO = pos === 'CO';
+  const isBTN = pos === 'BTN' || pos === 'BTN/SB';
+  const isLate = isCO || isBTN;
   const isSB = pos === 'SB';
   const isBB = pos === 'BB';
 
@@ -670,7 +672,13 @@ export function recommendPreflopStrategy(snapshot, { rangeEquity = null } = {}) 
       principle = 'Balance dominating a wide limper against multiway risk from loose players behind';
       explanation = `Against an opponent limping ~${Math.round(table.limperAvgVpip * 100)}% of hands, ${hand.notation} dominates many of their holdings—so raising (~${recommendedSizeBB} BB) is a reasonable play. However, with ${table.behindCount} loose player${table.behindCount === 1 ? '' : 's'} still left to act behind you who rarely fold, folding is also a reasonable conservative choice to avoid bloated multiway pots. Limping behind from ${pos} is generally less desirable because it gives up initiative while players remain behind.`;
     } else if (
-      (hand.isSuitedConnector || hand.isSuitedAce || hand.isSuitedOneGapper || hand.isMarginalSuitedBroadway) &&
+      (hand.isSuitedConnector ||
+        hand.isSuitedAce ||
+        hand.isSuitedOneGapper ||
+        hand.isMarginalSuitedBroadway ||
+        (isPassiveHomeGame &&
+          ((isBTN && (hand.isSuitedKing || (hand.suited && hand.hi === 12 && hand.lo >= 8) || hand.notation === 'J8s' || hand.notation === 'T7s')) ||
+            (isCO && ((hand.isSuitedKing && hand.lo >= 5) || (hand.suited && hand.hi === 12 && hand.lo >= 8) || hand.notation === 'J8s'))))) &&
       (isLate || (isMiddle && isPassiveHomeGame))
     ) {
       if (effBB >= 35 && (table.lowSqueezeRisk || table.behindPfr <= 0.10)) {
@@ -716,14 +724,28 @@ export function recommendPreflopStrategy(snapshot, { rangeEquity = null } = {}) 
     const lateSuitedKingQueenOverlimp =
       isPassiveHomeGame &&
       isLate &&
-      effBB >= 45 &&
-      ((hand.isSuitedKing && hand.lo >= 7) || (hand.suited && hand.hi === 12 && hand.lo >= 8)); // K7s-K9s, Q8s-Q9s
+      effBB >= 40 &&
+      (
+        (isBTN && (hand.isSuitedKing || (hand.suited && hand.hi === 12 && hand.lo >= 8) || hand.notation === 'J8s' || hand.notation === 'J7s' || hand.notation === 'T7s' || hand.notation === '96s' || hand.notation === '43s')) ||
+        (isCO && ((hand.isSuitedKing && hand.lo >= 5) || (hand.suited && hand.hi === 12 && hand.lo >= 8) || hand.notation === 'J8s' || hand.notation === 'T7s'))
+      );
+
+    const lateBroadwayOverlimp =
+      isPassiveHomeGame &&
+      isLate &&
+      effBB >= 40 &&
+      table.limperAvgVpip >= 0.55 &&
+      (
+        (isBTN && (hand.notation === 'KTo' || hand.notation === 'QTo' || hand.notation === 'JTo')) ||
+        (isCO && (hand.notation === 'KTo' || hand.notation === 'QTo'))
+      );
 
     const otherGoodOverlimp =
       ((hand.isSuitedAce || hand.isSuitedConnector || hand.isSuitedOneGapper || hand.isMarginalSuitedBroadway) &&
         effBB >= 35 &&
         (isLate || (isMiddle && table.behindPfr <= 0.10))) ||
       lateSuitedKingQueenOverlimp ||
+      lateBroadwayOverlimp ||
       ((hand.isSuitedAce || hand.isSuitedConnector) && isEarly && isPassiveHomeGame && effBB >= 50);
 
     // Contextual late-position marginal overlimps (Section 3 & Section 5: Q7s, K6s-K2s, and 98o/T9o/87o on CO/BTN vs multiple passive limpers!)
@@ -910,7 +932,7 @@ export function recommendPreflopStrategy(snapshot, { rangeEquity = null } = {}) 
         hand.isStrongValue ||
         hand.isSolidPlayable ||
         (isBB && toCallBB <= 3.5 && (hand.isMediumPlayable || hand.isSuitedConnector || hand.isSuitedAce)) ||
-        (isLate && toCallBB <= 3.5 && (hand.isSuitedAce || (hand.isSuitedConnector && effBB >= 75 && callersAlready >= 1)));
+        (isLate && toCallBB <= 3.5 && (hand.isSuitedAce || (hand.isSuitedConnector && effBB >= 75 && callersAlready >= 1) || (isBTN && effBB >= 60 && (hand.notation === 'T9s' || hand.notation === '98s' || hand.notation === '87s'))));
 
       if (solidCall) {
         primary = 'call';

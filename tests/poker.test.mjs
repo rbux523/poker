@@ -3490,4 +3490,24 @@ test('Casual Home Game Section 5 regression matrix (12 hands vs multiple passive
   assert.ok(missedOps.sessionInsights.some((x) => x.key === 'missed_speculative_overlimps'));
   assert.ok(missedOps.sessionInsights.some((x) => x.key === 'missed_value_raises'));
   assert.ok(/voluntary preflop entries/i.test(missedOps.tagBenchmarks.vpipDefinition));
+
+  // 8. BTN positional credit over CO in Casual Home Game multi-limper spots (K4s, JTo, 43s overlimp on BTN; BTN IP defense vs 3BB raise)
+  for (const cards of ['Ks 4s', 'Jd Tc', '4h 3h']) {
+    const btnRev = evaluateDecision(makeLateMultiLimpSnap(cards, { type: 'limp', amount: 10, toAmount: 10 }, { heroPosition: 'BTN' }));
+    assert.equal(btnRev.recommendedAction, 'call', `${cards} on BTN vs 3 passive limpers deep should prefer Overlimp`);
+    assert.equal(btnRev.assessment, 'good');
+  }
+  const btnIpDefend = evaluateDecision({
+    decisionIndex: 0, street: 'preflop', heroSeat: 0, heroPosition: 'BTN',
+    heroCards: parseCards('9s 8s'), board: [], pot: 45, toCall: 30, effectiveToCall: 30, currentBet: 30,
+    heroStack: 1000, bigBlind: 10, smallBlind: 5, effectiveStack: 1000, limpersBefore: 0, raisesBefore: 1,
+    opponentsInHand: casualOpps.map((o, i) => ({ ...o, seat: i + 1 })),
+    playersLeftToAct: casualOpps.slice(3, 5).map((o, i) => ({ ...o, seat: i + 4 })),
+    preflopAggressor: { seat: 2, name: 'Devon', type: 'raise', amount: 30, toAmount: 30 },
+    streetActions: [{ street: 'preflop', seat: 2, type: 'raise', amount: 30, toAmount: 30 }],
+    legalActions: { canFold: true, canCall: true, canRaise: true },
+    chosenAction: { type: 'call', amount: 30, toAmount: 30 }
+  });
+  assert.equal(btnIpDefend.recommendedAction, 'call', 'BTN deep (100BB) facing a 3BB open-raise should defend 98s in position');
+  assert.equal(btnIpDefend.assessment, 'good');
 });
