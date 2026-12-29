@@ -1111,10 +1111,18 @@ function evaluatePreflopDecision(snapshot, rangeEquity) {
     }
   }
 
+  const heroMaxTotal =
+    snapshot.heroStack !== undefined
+      ? snapshot.heroStack + (snapshot.heroCurrentBet || 0)
+      : Infinity;
+  const maxLegalRaiseTo = Math.min(
+    heroMaxTotal,
+    wager.maxOpponentRemaining > 0 ? wager.maxOpponentRemaining : Infinity
+  );
   const chosenLabel = formatChosenAction(snapshot.chosenAction, wager);
-  const recLabel = formatRecommendedAction(rec.primary, rec.recommendedSizeBB, bb);
-  const altLabels = rec.acceptable.map((a) => formatRecommendedAction(a, rec.recommendedSizeBB, bb));
-  const marginalLabels = (rec.marginalActions || []).map((a) => formatRecommendedAction(a, rec.recommendedSizeBB, bb));
+  const recLabel = formatRecommendedAction(rec.primary, rec.recommendedSizeBB, bb, maxLegalRaiseTo);
+  const altLabels = rec.acceptable.map((a) => formatRecommendedAction(a, rec.recommendedSizeBB, bb, maxLegalRaiseTo));
+  const marginalLabels = (rec.marginalActions || []).map((a) => formatRecommendedAction(a, rec.recommendedSizeBB, bb, maxLegalRaiseTo));
 
   let feedbackTail = '';
   if (assessment === 'good') {
@@ -1310,6 +1318,37 @@ function evaluatePostflopDecision(snapshot, rangeEquity) {
     !made.boardPlays &&
     (drawInfo.hasNutFlushDraw || (drawInfo.hasFlushDraw && !drawInfo.isOneCardFlushDraw) || drawInfo.hasOESD);
 
+  const chosenRaw = snapshot.chosenAction?.type || 'fold';
+  const chosen = normalizeActionGroup(chosenRaw);
+  const wager = getEffectiveWager(snapshot);
+  const heroRemainingStack = snapshot.heroStack !== undefined ? snapshot.heroStack : Infinity;
+  const maxOppRemaining =
+    wager.maxOpponentRemaining > 0
+      ? wager.maxOpponentRemaining
+      : snapshot.opponentsInHand?.length
+        ? Math.max(...snapshot.opponentsInHand.map((o) => (o.stack ?? 0) + (o.currentBet ?? 0)))
+        : Infinity;
+  const maxLegalEffectiveBet = Math.min(heroRemainingStack, maxOppRemaining > 0 ? maxOppRemaining : Infinity);
+
+  const describeBetSize = (frac) => {
+    const rawCents = Math.max(5, Math.round((snapshot.pot * frac) / 5) * 5);
+    if (Number.isFinite(maxLegalEffectiveBet) && maxLegalEffectiveBet > 0 && rawCents >= maxLegalEffectiveBet) {
+      const actualPct = snapshot.pot > 0 ? Math.round((maxLegalEffectiveBet / snapshot.pot) * 100) : 100;
+      return {
+        isCappedAllIn: true,
+        cents: maxLegalEffectiveBet,
+        effFrac: snapshot.pot > 0 ? maxLegalEffectiveBet / snapshot.pot : frac,
+        phrase: `moving all-in for your remaining ${formatMoney(maxLegalEffectiveBet)} (~${actualPct}% pot)`
+      };
+    }
+    return {
+      isCappedAllIn: false,
+      cents: rawCents,
+      effFrac: frac,
+      phrase: `betting ~${Math.round(frac * 100)}% pot (~${formatMoney(rawCents)})`
+    };
+  };
+
   // Board danger assessment
   const boardDanger =
     (tex.fourToFlush && made.category < 5) ||
@@ -1335,17 +1374,23 @@ function evaluatePostflopDecision(snapshot, rangeEquity) {
   } else if ((made.subType === 'two_pair' || made.subType === 'top_two_pair') && (tex.fourToFlush || tex.fourToStraight)) {
     // Hand #31: Q6s (no spade) on 3♠ 3♥ 6♠ Q♠ 7♠ river — any spade beats Hero!
     effectiveStrength = isRiver ? 'marginal' : 'medium';
-  } else if (made.subType === 'top_pair_weak' && (isMultiway || boardDanger)) {
+  } else if (made.subType === 'top_pair_weak' && (boardDanger || (facingBet && isMultiway) || (!facingBet && isVeryMultiway && tex.wetness === 'wet'))) {
     effectiveStrength = 'marginal';
   } else if (severeMultiwayAggression && (made.subType === 'overpair' || made.subType === 'top_pair_strong')) {
     effectiveStrength = 'marginal';
   } else if (
     (made.subType === 'overpair' || made.subType === 'top_pair_strong') &&
-    ((isVeryMultiway && (tex.wetness !== 'dry' || callersOfBet >= 1 || !facingBet)) ||
+    (
       tex.fourToFlush ||
       tex.fourToStraight ||
-      (tex.flushPossible && (isMultiway || facingBet)))
+      (tex.flushPossible && (isMultiway || facingBet)) ||
+      (facingBet && isVeryMultiway && (tex.wetness !== 'dry' || callersOfBet >= 1)) ||
+      (!facingBet && tex.wetness === 'wet' && opps >= 4)
+    )
   ) {
+    // Distinguish initiating aggression (!facingBet) from facing aggression (facingBet):
+    // When nobody has shown aggression, TPTK / Top Pair Strong Kicker / Overpairs stay 'strong' on dry & two-tone flops
+    // even 4-way (e.g., KQ on Q♦ 8♠ 3♦ vs 3 passive opponents) so we value-bet & charge draws instead of auto-checking!
     effectiveStrength = 'medium';
   } else if (
     (made.subType === 'overpair_board_pair' || made.subType === 'top_pair_board_pair') &&
@@ -1373,6 +1418,7 @@ function evaluatePostflopDecision(snapshot, rangeEquity) {
     if (effectiveStrength === 'monster' || (effectiveStrength === 'strong' && made.category >= 2 && !made.isSharedBoardTwoPair)) {
       primary = 'bet';
       recommendedSizeFraction = isRiver ? 0.65 : tex.wetness === 'wet' ? 0.67 : isMultiway ? 0.55 : 0.6;
+      const sizeDesc = describeBetSize(recommendedSizeFraction);
       if (effectiveStrength === 'strong' && isVeryMultiway && boardDanger) {
         acceptable = ['check'];
       }
@@ -1380,13 +1426,15 @@ function evaluatePostflopDecision(snapshot, rangeEquity) {
       const targetHands = isRiver
         ? 'weaker made hands (like top pair, second pair, or bluff-catchers)'
         : 'weaker pairs and drawing hands';
-      explanation = `You hold ${made.detailedCategory} on ${formatCards(snapshot.board)}. Against loose-passive opponents who call wide with ${targetHands}, betting for value (~${Math.round(recommendedSizeFraction * 100)}% pot) is the clearest way to build the pot.`;
+      explanation = `You hold ${made.detailedCategory} on ${formatCards(snapshot.board)}. Against loose-passive opponents who call wide with ${targetHands}, ${sizeDesc.phrase} is the clearest way to extract maximum value.`;
       sources = ['calling_stations_upswing', 'passive_tables_upswing'];
     } else if (effectiveStrength === 'strong' || (made.isSharedBoardTwoPair && effectiveStrength === 'medium')) {
-      const proposedFrac = isRiver ? 0.55 : isMultiway ? 0.45 : 0.6;
+      const hasDrawsToCharge = !isRiver && (tex.suitPattern === 'two-tone' || tex.straightPossible || tex.wetness !== 'dry');
+      const proposedFrac = isRiver ? 0.55 : hasDrawsToCharge ? 0.50 : isMultiway ? 0.45 : 0.60;
+      const sizeDesc = describeBetSize(proposedFrac);
       const shouldCheckCallingRange = isRiver || boardDanger || made.isSharedBoardTwoPair || isMultiway;
       if (shouldCheckCallingRange) {
-        valueBetMetrics = resolveValueBetMetrics(snapshot, proposedFrac, boardDanger);
+        valueBetMetrics = resolveValueBetMetrics(snapshot, sizeDesc.effFrac, boardDanger);
         resolvedEquity = resolveDecisionRangeEquity(snapshot, resolvedEquity);
       }
       const eqWhenCalled = valueBetMetrics?.equityWhenCalled ?? 0.55;
@@ -1394,6 +1442,7 @@ function evaluatePostflopDecision(snapshot, rangeEquity) {
       const fullEqPct = resolvedEquity?.equityPct ?? null;
 
       const isNonTopSharedTwoPair = made.subType === 'second_pair_board_pair' || made.subType === 'low_pair_board_pair';
+      const isStrongTopPairOrOverpair = made.subType === 'top_pair_strong' || made.subType === 'overpair';
       if (made.isSharedBoardTwoPair && (isNonTopSharedTwoPair || boardDanger || eqWhenCalled < 0.52 || (isRiver && multiStreetAggression >= 2))) {
         primary = 'check';
         acceptable = !isMultiway && !boardDanger && eqWhenCalled >= 0.47 ? ['bet'] : [];
@@ -1404,10 +1453,14 @@ function evaluatePostflopDecision(snapshot, rangeEquity) {
           : '';
         explanation = `Your ${made.detailedCategory} relies on a shared board pair rather than two independent pairs.${eqDetail} On ${formatCards(snapshot.board)} against ${opps} opponent${opps > 1 ? 's' : ''}, betting risks isolating yourself against ${describeStrongerPossibleHands(made, tex)}. Checking preserves your showdown value.`;
         sources = ['river_strategy_upswing', 'multiway_tips_gtowizard', 'passive_tables_upswing'];
-      } else if ((isVeryMultiway && boardDanger) || (isRiver && valueBetMetrics && eqWhenCalled < 0.50)) {
+      } else if (
+        (isVeryMultiway && boardDanger) ||
+        (isRiver && valueBetMetrics && eqWhenCalled < 0.50) ||
+        (!isRiver && valueBetMetrics && boardDanger && eqWhenCalled < 0.48)
+      ) {
         primary = 'check';
-        acceptable = eqWhenCalled >= 0.44 ? ['bet'] : [];
-        closeSpot = eqWhenCalled >= 0.44;
+        acceptable = eqWhenCalled >= 0.44 || (isStrongTopPairOrOverpair && !isRiver && !tex.flushPossible) ? ['bet'] : [];
+        closeSpot = acceptable.includes('bet');
         principle = isRiver
           ? 'Only value bet the river when enough worse hands will call your bet size'
           : 'Exercise caution with one-pair hands in multiway pots on dangerous boards';
@@ -1420,16 +1473,20 @@ function evaluatePostflopDecision(snapshot, rangeEquity) {
         primary = 'bet';
         recommendedSizeFraction = proposedFrac;
         acceptable = isMultiway || made.isSharedBoardTwoPair ? ['check'] : [];
+        closeSpot = isMultiway && isStrongTopPairOrOverpair && (isRiver || tex.wetness !== 'dry');
         principle = isRiver
           ? 'Value bet when ahead of opponents’ calling range on safe rivers'
-          : isMultiway
-            ? 'Size smaller and stay selective when betting one pair multiway'
+          : isStrongTopPairOrOverpair && isMultiway
+            ? 'Value bet strong top pairs and overpairs against loose-passive callers when no aggression has been shown—extracting value while charging draws'
             : 'Bet strong top pairs and overpairs for value and protection';
         const callEqNote = valueBetMetrics ? ` (estimated ~${eqWhenCalledPct}% equity against likely calling hands)` : '';
+        const drawProtectNote = hasDrawsToCharge
+          ? ' and charges drawing hands (like flush draws or overcards) instead of giving multiple opponents a free card'
+          : '';
         explanation = isRiver
-          ? `${made.detailedCategory} is ahead of many worse one-pair hands that loose opponents will call with on this river${callEqNote}. Betting ~${Math.round(recommendedSizeFraction * 100)}% pot extracts clear value.`
-          : `${made.detailedCategory} is ahead of most hands loose opponents continue with${callEqNote}. ${isMultiway ? `Against ${opps} opponents, a smaller value bet (~45% pot) extracts from weaker pairs and draws without bloating the pot out of control.` : 'Betting ~60% pot extracts value from weaker pairs and draws.'}`;
-        sources = isMultiway ? ['ip_two_callers_gtowizard', 'calling_stations_upswing'] : ['calling_stations_upswing', 'river_strategy_upswing'];
+          ? `${made.detailedCategory} is ahead of many worse one-pair hands that loose opponents will call with on this river${callEqNote}. ${capitalize(sizeDesc.phrase)} extracts clear value${acceptable.includes('check') ? ', while checking back is a conservative pot-control alternative' : ''}.`
+          : `No opponent has shown aggression, and ${made.detailedCategory} is ahead of wide loose-passive calling ranges (weaker top pairs, middle/lower pairs, and draws${callEqNote}). ${capitalize(sizeDesc.phrase)} extracts value${drawProtectNote}${acceptable.includes('check') ? '. Checking for pot control is also a defensible lower-variance alternative, though betting captures clear value and protection—reassess if a passive opponent raises back' : ''}.`;
+        sources = isMultiway ? ['calling_stations_upswing', 'ip_two_callers_gtowizard', 'passive_tables_upswing'] : ['calling_stations_upswing', 'river_strategy_upswing'];
       }
     } else if (made.subType === 'vulnerable_board_trips_full_house') {
       // Hand #22: KTs on 2-T-2-2 multiway — checking preserves pot control against JJ+, quads, and ties!
@@ -1455,15 +1512,16 @@ function evaluatePostflopDecision(snapshot, rangeEquity) {
       explanation = `You hold ${made.detailedCategory} plus ${drawInfo.draws.join(' + ')} — a much stronger holding than an isolated draw. You already have showdown value, 9 cards to complete your flush, and additional outs to two pair or trips. ${isMultiway ? `Checking in a ${opps + 1}-way pot keeps the pot controlled and realizes equity for free, while betting (~50% pot) is also a good alternative for value, equity, and protection against worse pairs and weaker draws (this is not a pure bluff even when opponents call).` : 'Betting ~50% pot builds value and equity against weaker pairs and draws, while checking is also a solid pot-control alternative.'}`;
       sources = ['flush_draws_upswing', 'outs_pokerstars', 'multiway_tips_gtowizard'];
     } else if (effectiveStrength === 'medium') {
+      const medSizeDesc = describeBetSize(0.45);
       if (isRiver && !isMultiway && table.avgWeakPairCall >= 0.55 && !boardDanger) {
-        valueBetMetrics = resolveValueBetMetrics(snapshot, 0.45, boardDanger);
+        valueBetMetrics = resolveValueBetMetrics(snapshot, medSizeDesc.effFrac, boardDanger);
         if (!valueBetMetrics || valueBetMetrics.equityWhenCalled >= 0.52) {
           primary = 'bet';
           recommendedSizeFraction = 0.45;
           acceptable = ['check'];
           closeSpot = true;
           principle = 'Go for thin river value heads-up against calling stations when ahead of calling ranges';
-          explanation = `Heads-up against a calling station on a clean river, ${made.detailedCategory} can bet small (~45% pot) for thin value against worse pairs${valueBetMetrics ? ` (~${valueBetMetrics.equityWhenCalledPct}% estimated equity when called)` : ''}. Checking back is also a safe pot-control option.`;
+          explanation = `Heads-up against a calling station on a clean river, ${made.detailedCategory} can go for thin value (${medSizeDesc.phrase}) against worse pairs${valueBetMetrics ? ` (~${valueBetMetrics.equityWhenCalledPct}% estimated equity when called)` : ''}. Checking back is also a safe pot-control option.`;
           sources = ['calling_stations_upswing', 'river_strategy_upswing'];
         } else {
           primary = 'check';
@@ -1473,16 +1531,41 @@ function evaluatePostflopDecision(snapshot, rangeEquity) {
           explanation = `With ${made.detailedCategory} on this river, betting gets called mainly by stronger hands (~${valueBetMetrics.equityWhenCalledPct}% estimated equity when called). Checking preserves your showdown value.`;
           sources = ['river_strategy_upswing', 'passive_tables_upswing'];
         }
+      } else if (made.subType === 'top_pair_weak' && !boardDanger && table.avgWeakPairCall >= 0.55) {
+        // Selective thin value / protection with Top Pair Weak Kicker when no aggression has been shown on a clean board
+        valueBetMetrics = resolveValueBetMetrics(snapshot, medSizeDesc.effFrac, boardDanger);
+        const eqCalled = valueBetMetrics?.equityWhenCalled ?? 0.52;
+        if (!isMultiway && eqCalled >= 0.52) {
+          primary = 'bet';
+          recommendedSizeFraction = 0.45;
+          acceptable = ['check'];
+          closeSpot = true;
+          principle = 'Value bet top pair with a weak kicker selectively when opponents call wide with worse pairs';
+          explanation = `No opponent has shown aggression on ${formatCards(snapshot.board)}. With ${made.detailedCategory}, ${medSizeDesc.phrase} extracts thin value from weaker pairs and draws (~${valueBetMetrics?.equityWhenCalledPct ?? 52}% estimated equity when called), while checking for pot control is also a solid alternative.`;
+        } else {
+          primary = 'check';
+          recommendedSizeFraction = 0.45;
+          acceptable = !isVeryMultiway || (!isRiver && eqCalled >= 0.48) ? ['bet'] : [];
+          if (!acceptable.includes('bet')) marginalActions = ['bet'];
+          closeSpot = acceptable.includes('bet');
+          principle = 'Use selective pot control with top pair weak kicker, betting only when enough worse hands call';
+          explanation = `With ${made.detailedCategory} against ${opps} opponent${opps > 1 ? 's' : ''} on ${formatCards(snapshot.board)}, checking keeps the pot controlled against better kickers, while ${medSizeDesc.phrase} is a ${acceptable.includes('bet') ? 'reasonable thin-value and protection alternative' : 'marginal thin-value option'} against looser calling ranges${valueBetMetrics ? ` (~${valueBetMetrics.equityWhenCalledPct}% estimated equity when called)` : ''}.`;
+        }
+        sources = ['calling_stations_upswing', 'ip_two_callers_gtowizard', 'passive_tables_upswing'];
       } else {
         primary = 'check';
-        acceptable = !isMultiway && !boardDanger ? ['bet'] : [];
+        const allowSelectiveBet =
+          !boardDanger &&
+          (!isMultiway || ((made.subType === 'top_pair_strong' || made.subType === 'overpair') && !isRiver));
+        acceptable = allowSelectiveBet ? ['bet'] : [];
+        if (allowSelectiveBet) recommendedSizeFraction = 0.45;
         principle = made.category === 3 && (tex.fourToStraight || tex.fourToFlush)
           ? 'Check sets for pot control when the board brings four to a straight or flush'
-          : 'Check medium-strength hands for pot control, especially multiway';
+          : 'Check medium-strength hands for pot control, especially on coordinated multiway boards';
         const strongerTxt = describeStrongerPossibleHands(made, tex);
         explanation = made.category === 3 && (tex.fourToStraight || tex.fourToFlush)
           ? `Your ${made.detailedCategory} was strong on earlier streets, but ${formatCards(snapshot.board)} puts four to a ${tex.fourToStraight ? 'straight' : 'flush'} on board. Checking controls the pot instead of getting called mainly by ${strongerTxt}—while keeping your full-house/quads outs alive.`
-          : `${made.detailedCategory} is a classic pot-control hand${isMultiway ? ` against ${opps} opponents` : ''}. Betting risks getting called mainly by ${strongerTxt}${!isRiver ? ' or strong draws' : ''}. Checking keeps the pot manageable and lets you get to showdown cheaply.`;
+          : `${made.detailedCategory} warrants caution${isMultiway ? ` against ${opps} opponents` : ''} on ${formatCards(snapshot.board)} (${tex.suitPattern}, ${tex.wetness}). Betting risks getting called by ${strongerTxt}${!isRiver ? ' or strong draws' : ''}, so checking keeps the pot manageable${acceptable.includes('bet') ? `, though ${medSizeDesc.phrase} for thin value and protection is also a reasonable alternative` : ''}.`;
         sources = ['ip_two_callers_gtowizard', 'multiway_tips_gtowizard', 'passive_tables_upswing'];
       }
     } else if (effectiveStrength === 'marginal' && made.category >= 1 && !made.boardPlays) {
@@ -1818,9 +1901,6 @@ function evaluatePostflopDecision(snapshot, rangeEquity) {
   }
 
   // Grade Hero's actual chosen action SEPARATELY from bet/raise sizing!
-  const chosenRaw = snapshot.chosenAction?.type || 'fold';
-  const chosen = normalizeActionGroup(chosenRaw);
-  const wager = getEffectiveWager(snapshot);
   let actionAssessment = 'good';
   let assessment = 'good';
   let sizingFeedback = null;
@@ -1873,11 +1953,6 @@ function evaluatePostflopDecision(snapshot, rangeEquity) {
   assessment = actionAssessment;
 
   // Evaluate postflop bet/raise sizing independently using the EFFECTIVE contestable wager & Hero's actual stack!
-  const heroRemainingStack = snapshot.heroStack !== undefined ? snapshot.heroStack : Infinity;
-  const maxLegalEffectiveBet = Math.min(
-    heroRemainingStack,
-    wager.maxOpponentRemaining > 0 ? wager.maxOpponentRemaining : Infinity
-  );
   const isHeroUnavoidableAllIn =
     chosenRaw === 'allin_bet' ||
     chosenRaw === 'allin_raise' ||
@@ -2105,9 +2180,13 @@ function formatChosenAction(action, wager = null) {
   }
 }
 
-function formatRecommendedAction(action, sizeBB, bb) {
+function formatRecommendedAction(action, sizeBB, bb, maxLegalRaiseTo = Infinity) {
   if (action === 'raise' && sizeBB) {
-    return `Raise (~${formatMoney(Math.round(sizeBB * bb))} / ${sizeBB} BB)`;
+    const rawCents = Math.round(sizeBB * bb);
+    if (Number.isFinite(maxLegalRaiseTo) && maxLegalRaiseTo > 0 && rawCents >= maxLegalRaiseTo) {
+      return `All-In (${formatMoney(maxLegalRaiseTo)})`;
+    }
+    return `Raise (~${formatMoney(rawCents)} / ${sizeBB} BB)`;
   }
   return capitalize(action);
 }

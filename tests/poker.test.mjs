@@ -890,7 +890,11 @@ test('Section 12: Postflop pair classification accurately distinguishes Top, Sec
 
   const topPair = classifyMadeHand(parseCards('As Qh'), board);
   assert.equal(topPair.subType, 'top_pair_strong');
-  assert.equal(topPair.detailedCategory, 'Top Pair, Strong Kicker');
+  assert.equal(topPair.detailedCategory, 'Top Pair, Top Kicker');
+
+  const topPairStrong = classifyMadeHand(parseCards('Ks Qh'), board);
+  assert.equal(topPairStrong.subType, 'top_pair_strong');
+  assert.equal(topPairStrong.detailedCategory, 'Top Pair, Strong Kicker');
 });
 
 test('Section 3 (Hand #1): Small pocket pair set mining accepts BOTH calling and folding deep, prefers folding shallow', () => {
@@ -2955,4 +2959,143 @@ test('Counterfeited two pair detection and anti-over-conservatism sanity checks 
   });
   assert.equal(nutFlushRev.recommendedAction, 'bet', 'Nut flush on unpaired river must still value bet');
   assert.equal(nutFlushRev.assessment, 'good');
+});
+
+test('Hand #15 regression: K♣Q♣ Top Pair Strong Kicker on Q♦8♠3♦ vs 3 passive opps prefers value+protection bet (Check also accepted) & caps river bet at $4.35 stack', () => {
+  const opps = TABLE_PRESETS.casual_home.opponents();
+  const makeOpp = (idx, seat, pos, stack = 800) => ({
+    seat,
+    name: opps[idx].name,
+    position: pos,
+    stack,
+    allIn: false,
+    archetype: opps[idx].archetype,
+    profile: { ...opps[idx].profile, vpip: 0.78, pfr: 0.03, weakPairCall: 0.80, drawChase: 0.85, bluffFreq: 0.05 },
+    preflopAction: 'call',
+    preflopBetLevel: 2
+  });
+  const threeOpps = [makeOpp(0, 1, 'CO'), makeOpp(1, 2, 'BTN'), makeOpp(2, 3, 'BB')];
+
+  // 1. Hand #15 Flop: K♣ Q♣ on Q♦ 8♠ 3♦, Pot $2.00, 3 active opponents, checked to Hero -> Bet $1.00 (50% pot)
+  const flopBase = {
+    decisionIndex: 1,
+    street: 'flop',
+    heroSeat: 0,
+    heroPosition: 'HJ',
+    heroCards: parseCards('Kc Qc'),
+    board: parseCards('Qd 8s 3d'),
+    pot: 200,
+    toCall: 0,
+    effectiveToCall: 0,
+    currentBet: 0,
+    heroStack: 950,
+    bigBlind: 10,
+    effectiveStack: 800,
+    activeOpponentCount: 3,
+    playersInHandCount: 4,
+    opponentsInHand: threeOpps,
+    playersLeftToAct: threeOpps.slice(0, 2),
+    streetActions: [],
+    allActionsSoFar: [],
+    lastAggressor: null,
+    legalActions: { canCheck: true, canBet: true }
+  };
+
+  const flopBetRev = evaluateDecision({ ...flopBase, chosenAction: { type: 'bet', amount: 100, toAmount: 100 } });
+  const flopCheckRev = evaluateDecision({ ...flopBase, chosenAction: { type: 'check', amount: 0, toAmount: 0 } });
+
+  assert.equal(flopBetRev.madeHand, 'Top Pair, Strong Kicker');
+  assert.equal(flopBetRev.recommendedAction, 'bet', 'K♣Q♣ on Q♦8♠3♦ checked to Hero vs 3 loose-passive opps should prefer betting for value & protection');
+  assert.equal(flopBetRev.assessment, 'good', `Betting $1.00 (50% pot) must be graded Good, not likely_mistake (got ${flopBetRev.assessment})`);
+  assert.ok(['good', 'reasonable', 'uncertain'].includes(flopCheckRev.assessment), `Checking for pot control should also be accepted, got ${flopCheckRev.assessment}`);
+  assert.ok(/charge|draw/i.test(flopBetRev.explanation), 'Explanation should mention charging draws / protection');
+  assert.ok(/value/i.test(flopBetRev.explanation), 'Explanation should mention value against weaker pairs');
+
+  // 2. Top Pair Top Kicker (A♣Q♣) classifies cleanly and also prefers betting
+  const tptkRev = evaluateDecision({
+    ...flopBase,
+    heroCards: parseCards('Ac Qc'),
+    chosenAction: { type: 'bet', amount: 100, toAmount: 100 }
+  });
+  assert.equal(tptkRev.madeHand, 'Top Pair, Top Kicker');
+  assert.equal(tptkRev.recommendedAction, 'bet');
+  assert.equal(tptkRev.assessment, 'good');
+
+  // 3. Top Pair Weak Kicker (Q♣6♣) on same Q♦8♠3♦ multiway: selective pot control (Check preferred, small Bet accepted/thin value, never unnecessary_bluff)
+  const tpwkBetRev = evaluateDecision({
+    ...flopBase,
+    heroCards: parseCards('Qc 6c'),
+    chosenAction: { type: 'bet', amount: 90, toAmount: 90 }
+  });
+  assert.equal(tpwkBetRev.madeHand, 'Top Pair, Weak Kicker');
+  assert.equal(tpwkBetRev.recommendedAction, 'check');
+  assert.ok(['reasonable', 'uncertain', 'marginal'].includes(tpwkBetRev.assessment), `Small bet with Q6 on Q83 should be thin value, got ${tpwkBetRev.assessment}`);
+  assert.ok(!tpwkBetRev.mistakeTags.includes('unnecessary_bluff'));
+
+  // 4. Dangerous monotone flop (Q♦8♦3♦) vs 3 opps: increased caution (Check preferred)
+  const monoRev = evaluateDecision({
+    ...flopBase,
+    board: parseCards('Qd 8d 3d'),
+    chosenAction: { type: 'check', amount: 0, toAmount: 0 }
+  });
+  assert.equal(monoRev.recommendedAction, 'check', 'Top pair without a diamond on monotone Q♦8♦3♦ 4-way should prefer Check');
+  assert.equal(monoRev.assessment, 'good');
+
+  // 5. Responding to passive multiway aggression on flush-completing turn (Q♦8♠3♦5♦): still cautious -> Fold preferred!
+  const turnAggActions = [
+    { street: 'turn', seat: 1, name: 'Marcus', type: 'bet', amount: 300, toAmount: 300, potBefore: 500 },
+    { street: 'turn', seat: 2, name: 'Devon', type: 'call', amount: 300, toAmount: 300, potBefore: 800 }
+  ];
+  const turnVsAggRev = evaluateDecision({
+    ...flopBase,
+    street: 'turn',
+    board: parseCards('Qd 8s 3d 5d'),
+    pot: 1100,
+    toCall: 300,
+    effectiveToCall: 300,
+    currentBet: 300,
+    potBeforeOriginalBet: 500,
+    originalBetSize: 300,
+    originalBetPctOfPot: 60,
+    streetCallersAfterLastAgg: 1,
+    streetActions: turnAggActions,
+    allActionsSoFar: turnAggActions,
+    lastAggressor: turnAggActions[0],
+    legalActions: { canFold: true, canCall: true, canRaise: true },
+    chosenAction: { type: 'fold', amount: 0, toAmount: 0 }
+  });
+  assert.equal(turnVsAggRev.recommendedAction, 'fold', 'Facing passive multiway bet + caller on flush-completing turn must still prefer Fold');
+  assert.equal(turnVsAggRev.assessment, 'good');
+
+  // 6. Hand #15 River stack cap: Pot $11.00, Hero has only $4.35 left and moves all-in -> baseline MUST cap at $4.35 (never $7.15!)
+  const riverCapRev = evaluateDecision({
+    decisionIndex: 3,
+    street: 'river',
+    heroSeat: 0,
+    heroPosition: 'HJ',
+    heroCards: parseCards('Kc Qc'),
+    board: parseCards('Qd 8s 3d Kh 2c'), // Hero turned/rivered top two pair!
+    pot: 1100, // 65% pot would be $7.15, which exceeds Hero's $4.35 stack!
+    toCall: 0,
+    effectiveToCall: 0,
+    currentBet: 0,
+    heroStack: 435,
+    bigBlind: 10,
+    effectiveStack: 435,
+    activeOpponentCount: 1,
+    playersInHandCount: 2,
+    opponentsInHand: [makeOpp(0, 1, 'CO', 600)],
+    playersLeftToAct: [],
+    streetActions: [],
+    allActionsSoFar: [],
+    lastAggressor: null,
+    legalActions: { canCheck: true, canBet: true, canAllIn: true },
+    chosenAction: { type: 'allin_bet', amount: 435, toAmount: 435, isAllIn: true }
+  });
+  assert.equal(riverCapRev.recommendedAction, 'bet');
+  assert.ok(/All-In \(\$4\.35\)/i.test(riverCapRev.recommendedLabel), `River rec must cap at $4.35 stack, got ${riverCapRev.recommendedLabel}`);
+  assert.ok(!/\$7\.15|65% pot/i.test(riverCapRev.explanation), `River explanation must NOT cite impossible $7.15 / 65% pot when stack is $4.35: ${riverCapRev.explanation}`);
+  assert.ok(/\$4\.35/i.test(riverCapRev.explanation), 'River explanation should reference remaining $4.35 effective stack');
+  assert.equal(riverCapRev.assessment, 'good');
+  assert.equal(riverCapRev.sizingFeedback?.label, 'Stack-Capped All-In');
 });

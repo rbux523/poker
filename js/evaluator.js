@@ -415,6 +415,8 @@ export function classifyMadeHand(holeCards, board) {
   let boardOnlyNote = null;
   let isSharedBoardTwoPair = false;
   let isCounterfeitedTwoPair = false;
+  let isTopPairTopKicker = false;
+  let kickerRank = 0;
 
   if (boardPlays) {
     boardOnlyNote = `The ${best.label.toLowerCase()} is entirely on the board ("playing the board"); every remaining player has at least this hand.`;
@@ -635,8 +637,14 @@ export function classifyMadeHand(holeCards, board) {
       const pairIdx = uniqueBoardRanks.indexOf(pairRank);
       const lastIdx = uniqueBoardRanks.length - 1;
       if (pairIdx === 0) {
+        kickerRank = kicker;
+        isTopPairTopKicker = kicker === 14 || (pairRank === 14 && kicker === 13);
         const strongKicker = kicker >= 11 || (pairRank === 14 && kicker >= 10);
-        detailedCategory = strongKicker ? 'Top Pair, Strong Kicker' : 'Top Pair, Weak Kicker';
+        detailedCategory = isTopPairTopKicker
+          ? 'Top Pair, Top Kicker'
+          : strongKicker
+            ? 'Top Pair, Strong Kicker'
+            : 'Top Pair, Weak Kicker';
         subType = strongKicker ? 'top_pair_strong' : 'top_pair_weak';
         strengthTier = strongKicker ? 'strong' : 'medium';
       } else if (pairIdx === lastIdx) {
@@ -674,6 +682,8 @@ export function classifyMadeHand(holeCards, board) {
     boardPlays,
     isSharedBoardTwoPair,
     isCounterfeitedTwoPair,
+    isTopPairTopKicker,
+    kickerRank,
     boardOnlyNote
   };
 }
