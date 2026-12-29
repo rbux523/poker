@@ -781,12 +781,20 @@ export function recommendPreflopStrategy(snapshot, { rangeEquity = null } = {}) 
       principle = hand.isSmallPair
         ? 'Overlimp small pocket pairs selectively against passive limpers to set-mine cheaply'
         : 'Speculatively overlimp suited connectors, one-gappers, suited Aces, and suited broadways cheaply in passive home games';
+      const isLowerSpecOverlimp =
+        hand.notation === 'J7s' ||
+        hand.notation === 'T7s' ||
+        hand.notation === '96s' ||
+        hand.notation === '43s' ||
+        (hand.isSuitedKing && hand.lo <= 6);
       const scDebate = hand.isLowSuitedConnector || hand.isSuitedOneGapper
         ? ' In family-pot home games, seeing a cheap flop with deep stacks gives great implied odds—just beware reverse implied odds (low-end straights or non-nut flushes) and check-fold cleanly when you miss.'
-        : hand.isSuitedAce
-          ? ' Suited Aces play well either as an inexpensive overlimp for nut-flush implied odds or as a value/initiative raise in position.'
-          : ' Small pocket pairs (~11.8% to flop a set) and playable suited hands extract substantial value when they connect against loose callers.';
-      explanation = `Overlimping with ${hand.notation} from ${pos} after ${limpers} passive limpers is a strong speculative play with ~${Math.round(effBB)} BB effective stacks (${Math.round(effBB)}× the 1 BB limp) and low raise risk behind (${table.behindCount} player${table.behindCount === 1 ? '' : 's'} left to act).${scDebate}`;
+        : isLowerSpecOverlimp
+          ? ' Because of the weak kicker and non-nut flush risk, folding remains a reasonable conservative choice—only continue postflop when you hit strong two pair, trips, or well-priced draws, and check-fold cleanly when you miss.'
+          : hand.isSuitedAce
+            ? ' Suited Aces play well either as an inexpensive overlimp for nut-flush implied odds or as a value/initiative raise in position.'
+            : ' Small pocket pairs (~11.8% to flop a set) and playable suited hands extract substantial value when they connect against loose callers.';
+      explanation = `Overlimping with ${hand.notation} from ${pos} after ${limpers} passive limpers is a ${isLowerSpecOverlimp ? 'defensible speculative play in position' : 'strong speculative play'} with ~${Math.round(effBB)} BB effective stacks (${Math.round(effBB)}× the 1 BB limp) and low raise risk behind (${table.behindCount} player${table.behindCount === 1 ? '' : 's'} left to act).${scDebate}`;
       sources = ['reddit_home_game_preflop', 'reddit_family_pots', 'reddit_home_vpip_1', 'reddit_home_vpip_3', 'set_mining_pokernews', 'multi_limpers_upswing'];
     } else if (isLate && (hand.notation === 'ATo' || hand.notation === 'KJo' || hand.notation === 'QJo') && table.limperAvgVpip >= 0.55) {
       primary = 'call';

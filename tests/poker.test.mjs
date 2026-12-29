@@ -3510,4 +3510,55 @@ test('Casual Home Game Section 5 regression matrix (12 hands vs multiple passive
   });
   assert.equal(btnIpDefend.recommendedAction, 'call', 'BTN deep (100BB) facing a 3BB open-raise should defend 98s in position');
   assert.equal(btnIpDefend.assessment, 'good');
+
+  // 9. Exact Regression Check: J♦7♦ on BTN vs 3 passive limpers ($0.45 pot, $0.10 to call, SB 3% PFR, BB 2% PFR, 63-159 BB stacks)
+  const j7sBtnLimp = evaluateDecision(makeLateMultiLimpSnap('Jd 7d', { type: 'limp', amount: 10, toAmount: 10 }, {
+    heroPosition: 'BTN',
+    heroStack: 1590,
+    effectiveStack: 1200,
+    opponentsInHand: casualOpps.map((o, i) => ({
+      ...o,
+      seat: i + 1,
+      stack: i === 0 ? 630 : i === 1 ? 1000 : 1200,
+      profile: { ...o.profile, pfr: i === 3 ? 0.03 : i === 4 ? 0.02 : o.profile.pfr },
+      preflopAction: i < 3 ? 'limp' : 'none'
+    })),
+    playersLeftToAct: [
+      { ...casualOpps[3], seat: 4, position: 'SB', profile: { ...casualOpps[3].profile, pfr: 0.03 } },
+      { ...casualOpps[4], seat: 5, position: 'BB', profile: { ...casualOpps[4].profile, pfr: 0.02 } }
+    ]
+  }));
+  const j7sBtnFold = evaluateDecision(makeLateMultiLimpSnap('Jd 7d', { type: 'fold', amount: 0, toAmount: 0 }, {
+    heroPosition: 'BTN',
+    heroStack: 1590,
+    effectiveStack: 1200,
+    playersLeftToAct: [
+      { ...casualOpps[3], seat: 4, position: 'SB', profile: { ...casualOpps[3].profile, pfr: 0.03 } },
+      { ...casualOpps[4], seat: 5, position: 'BB', profile: { ...casualOpps[4].profile, pfr: 0.02 } }
+    ]
+  }));
+  assert.equal(j7sBtnLimp.recommendedAction, 'call', 'J♦7♦ on BTN vs 3 passive limpers deep should recommend Overlimp, not Fold');
+  assert.equal(j7sBtnLimp.assessment, 'good', `Limping J♦7♦ on BTN vs 3 limpers must NOT be likely_mistake, got ${j7sBtnLimp.assessment}`);
+  assert.equal(j7sBtnFold.assessment, 'reasonable', 'Folding J♦7♦ conservatively must remain a reasonable alternative');
+  assert.ok(/weak kicker|non-nut flush/i.test(j7sBtnLimp.explanation), 'Should acknowledge weak kicker & non-nut flush risk');
+
+  // Verify J7s is NOT blindly hardcoded as always playable: still folds from UTG unopened and at Tight-Aggressive tables!
+  const j7sUtg = evaluateDecision({
+    decisionIndex: 0, street: 'preflop', heroSeat: 0, heroPosition: 'UTG',
+    heroCards: parseCards('Jd 7d'), board: [], pot: 15, toCall: 10, effectiveToCall: 10, currentBet: 10,
+    heroStack: 1000, bigBlind: 10, smallBlind: 5, effectiveStack: 1000, limpersBefore: 0, raisesBefore: 0,
+    opponentsInHand: casualOpps.map((o, i) => ({ ...o, seat: i + 1 })),
+    playersLeftToAct: casualOpps.map((o, i) => ({ ...o, seat: i + 1 })),
+    streetActions: [], legalActions: { canFold: true, canCall: true, canRaise: true },
+    chosenAction: { type: 'limp', amount: 10, toAmount: 10 }
+  });
+  assert.equal(j7sUtg.recommendedAction, 'fold', 'J7s UTG unopened must still Fold');
+  assert.equal(j7sUtg.assessmentMeta.isMistake, true);
+
+  const tagOpps2 = TABLE_PRESETS.tight_aggressive.opponents();
+  const j7sTagBtn = evaluateDecision(makeLateMultiLimpSnap('Jd 7d', { type: 'limp', amount: 10, toAmount: 10 }, {
+    opponentsInHand: tagOpps2.map((o, i) => ({ ...o, seat: i + 1, preflopAction: i < 3 ? 'limp' : 'none' })),
+    playersLeftToAct: tagOpps2.slice(3, 5).map((o, i) => ({ ...o, seat: i + 4 }))
+  }));
+  assert.equal(j7sTagBtn.recommendedAction, 'fold', 'J7s on BTN at a Tight-Aggressive table must still Fold');
 });
