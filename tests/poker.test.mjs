@@ -3562,3 +3562,144 @@ test('Casual Home Game Section 5 regression matrix (12 hands vs multiple passive
   }));
   assert.equal(j7sTagBtn.recommendedAction, 'fold', 'J7s on BTN at a Tight-Aggressive table must still Fold');
 });
+
+test('61-hand session feedback regressions: preflop severity (Hands #6/#51/#55), SB KQo raise (Hand #60), JJ river set fold (Hand #25), KQo 3-bet domination (Hand #7), and Largest Mistake diagnostics', () => {
+  const opps = TABLE_PRESETS.casual_home.opponents();
+  const makeOpp = (idx, seat, pos, extra = {}) => ({
+    seat,
+    name: opps[idx].name,
+    position: pos,
+    stack: 1200,
+    allIn: false,
+    archetype: opps[idx].archetype,
+    profile: { ...opps[idx].profile, vpip: 0.78, pfr: 0.03, limpFreq: 0.70, bluffFreq: 0.05 },
+    preflopAction: 'limp',
+    preflopBetLevel: 1,
+    ...extra
+  });
+
+  // 1. Hand #6: Q7o SB completing $0.05 after 3 limpers (9:1) -> marginal (not mistake)
+  const h6Rev = evaluateDecision({
+    decisionIndex: 0, street: 'preflop', heroSeat: 0, heroPosition: 'SB',
+    heroCards: parseCards('Qd 7c'), board: [], pot: 45, toCall: 5, effectiveToCall: 5, currentBet: 10, heroCurrentBet: 5,
+    heroStack: 995, bigBlind: 10, smallBlind: 5, effectiveStack: 1000, limpersBefore: 3, raisesBefore: 0,
+    opponentsInHand: [makeOpp(0, 1, 'UTG'), makeOpp(1, 2, 'HJ'), makeOpp(2, 3, 'CO'), makeOpp(3, 4, 'BB')],
+    playersLeftToAct: [makeOpp(3, 4, 'BB')],
+    streetActions: [
+      { street: 'preflop', seat: 1, type: 'limp', amount: 10, toAmount: 10 },
+      { street: 'preflop', seat: 2, type: 'limp', amount: 10, toAmount: 10 },
+      { street: 'preflop', seat: 3, type: 'limp', amount: 10, toAmount: 10 }
+    ],
+    legalActions: { canFold: true, canCall: true, canRaise: true },
+    chosenAction: { type: 'limp', amount: 5, toAmount: 10 }
+  });
+  assert.equal(h6Rev.assessment, 'marginal', `Hand #6 Q7o SB $0.05 at 9:1 should be marginal, got ${h6Rev.assessment}`);
+
+  // 2. Hand #51: K9o HJ overlimping $0.10 after 1 ultra-loose limper -> marginal (not significant_mistake)
+  const h51Rev = evaluateDecision({
+    decisionIndex: 0, street: 'preflop', heroSeat: 0, heroPosition: 'HJ',
+    heroCards: parseCards('Kd 9c'), board: [], pot: 25, toCall: 10, effectiveToCall: 10, currentBet: 10,
+    heroStack: 1000, bigBlind: 10, smallBlind: 5, effectiveStack: 1000, limpersBefore: 1, raisesBefore: 0,
+    opponentsInHand: [makeOpp(0, 1, 'UTG'), makeOpp(1, 2, 'CO'), makeOpp(2, 3, 'BTN'), makeOpp(3, 4, 'SB'), makeOpp(4, 5, 'BB')],
+    playersLeftToAct: [makeOpp(1, 2, 'CO'), makeOpp(2, 3, 'BTN'), makeOpp(3, 4, 'SB'), makeOpp(4, 5, 'BB')],
+    streetActions: [{ street: 'preflop', seat: 1, type: 'limp', amount: 10, toAmount: 10 }],
+    legalActions: { canFold: true, canCall: true, canRaise: true },
+    chosenAction: { type: 'limp', amount: 10, toAmount: 10 }
+  });
+  assert.equal(h51Rev.assessment, 'marginal', `Hand #51 K9o HJ overlimp vs ultra-loose limper should be marginal, got ${h51Rev.assessment}`);
+
+  // 3. Hand #55: 76o BTN overlimping $0.10 after 3 passive limpers deep -> marginal (not mistake)
+  const h55Rev = evaluateDecision({
+    decisionIndex: 0, street: 'preflop', heroSeat: 0, heroPosition: 'BTN',
+    heroCards: parseCards('7d 6c'), board: [], pot: 45, toCall: 10, effectiveToCall: 10, currentBet: 10,
+    heroStack: 1000, bigBlind: 10, smallBlind: 5, effectiveStack: 1000, limpersBefore: 3, raisesBefore: 0,
+    opponentsInHand: [makeOpp(0, 1, 'UTG'), makeOpp(1, 2, 'HJ'), makeOpp(2, 3, 'CO'), makeOpp(3, 4, 'SB'), makeOpp(4, 5, 'BB')],
+    playersLeftToAct: [makeOpp(3, 4, 'SB'), makeOpp(4, 5, 'BB')],
+    streetActions: [
+      { street: 'preflop', seat: 1, type: 'limp', amount: 10, toAmount: 10 },
+      { street: 'preflop', seat: 2, type: 'limp', amount: 10, toAmount: 10 },
+      { street: 'preflop', seat: 3, type: 'limp', amount: 10, toAmount: 10 }
+    ],
+    legalActions: { canFold: true, canCall: true, canRaise: true },
+    chosenAction: { type: 'limp', amount: 10, toAmount: 10 }
+  });
+  assert.equal(h55Rev.assessment, 'marginal', `Hand #55 76o BTN overlimp vs 3 passive limpers should be marginal, got ${h55Rev.assessment}`);
+
+  // 4. Hand #60: KQo SB raising to $0.50 after 2 limpers -> reasonable (Good alternative, NOT marginal!)
+  const h60RaiseRev = evaluateDecision({
+    decisionIndex: 0, street: 'preflop', heroSeat: 0, heroPosition: 'SB',
+    heroCards: parseCards('Ks Qd'), board: [], pot: 35, toCall: 5, effectiveToCall: 5, currentBet: 10, heroCurrentBet: 5,
+    heroStack: 995, bigBlind: 10, smallBlind: 5, effectiveStack: 1000, limpersBefore: 2, raisesBefore: 0,
+    opponentsInHand: [makeOpp(0, 1, 'UTG'), makeOpp(1, 2, 'CO'), makeOpp(2, 3, 'BB')],
+    playersLeftToAct: [makeOpp(2, 3, 'BB')],
+    streetActions: [
+      { street: 'preflop', seat: 1, type: 'limp', amount: 10, toAmount: 10 },
+      { street: 'preflop', seat: 2, type: 'limp', amount: 10, toAmount: 10 }
+    ],
+    legalActions: { canFold: true, canCall: true, canRaise: true },
+    chosenAction: { type: 'raise', amount: 45, toAmount: 50 }
+  });
+  assert.equal(h60RaiseRev.assessment, 'reasonable', `Hand #60 KQo SB value raise to $0.50 over 2 limpers should be reasonable (Good alternative), got ${h60RaiseRev.assessment}`);
+
+  // 5. Hand #25: JJ flopped set on A-Q-J, river A-Q-J-T-6 with 3 hearts facing bet + all-in raise ($11.15) -> Fold preferred, Call significant_mistake
+  const h25Acts = [
+    { street: 'river', seat: 1, name: 'Marcus', type: 'bet', amount: 400, toAmount: 400, potBefore: 700 },
+    { street: 'river', seat: 2, name: 'Devon', type: 'allin_raise', amount: 1115, toAmount: 1115, potBefore: 1100, isAllIn: true }
+  ];
+  const h25CallRev = evaluateDecision({
+    decisionIndex: 3, street: 'river', heroSeat: 0, heroPosition: 'BTN',
+    heroCards: parseCards('Js Jd'), board: parseCards('Ah Qh Jc Th 6c'),
+    pot: 2215, toCall: 1115, effectiveToCall: 1115, currentBet: 1115, heroStack: 1200, bigBlind: 10, effectiveStack: 1115,
+    potBeforeOriginalBet: 700, originalBetSize: 400, originalBetPctOfPot: 57.1,
+    streetCallersAfterLastAgg: 0, activeOpponentCount: 2, playersInHandCount: 3,
+    opponentsInHand: [makeOpp(0, 1, 'UTG'), makeOpp(1, 2, 'CO', { stack: 0, allIn: true })],
+    playersLeftToAct: [], streetActions: h25Acts, allActionsSoFar: h25Acts, lastAggressor: h25Acts[1],
+    legalActions: { canFold: true, canCall: true, canRaise: false },
+    chosenAction: { type: 'call', amount: 1115, toAmount: 1115 }
+  });
+  assert.equal(h25CallRev.recommendedAction, 'fold', 'Hand #25: JJ set on A-Q-J-T-6 (4-straight + 3-flush) facing river bet + all-in raise must prefer Fold');
+  assert.equal(h25CallRev.assessment, 'significant_mistake');
+
+  // 6. Hand #7: KQo BTN calling a passive 3-bet with favorable multiway pot odds explicitly discusses domination & future stack commitment
+  const h7Rev = evaluateDecision({
+    decisionIndex: 1, street: 'preflop', heroSeat: 0, heroPosition: 'BTN',
+    heroCards: parseCards('Ks Qd'), board: [], pot: 200, toCall: 40, effectiveToCall: 40,
+    eligibleCurrentPot: 200, eligibleFinalPot: 240, currentBet: 70, heroCurrentBet: 30,
+    heroStack: 970, bigBlind: 10, smallBlind: 5, effectiveStack: 970, limpersBefore: 0, raisesBefore: 2, preflopBetLevel: 3,
+    opponentsInHand: [makeOpp(0, 1, 'UTG', { preflopAction: 'reraise', preflopBetLevel: 3 }), makeOpp(1, 2, 'CO', { preflopAction: 'call', preflopBetLevel: 3 })],
+    playersLeftToAct: [], lastAggressor: { seat: 1, name: 'Marcus', type: 'reraise', amount: 70, toAmount: 70 },
+    legalActions: { canFold: true, canCall: true, canRaise: true },
+    chosenAction: { type: 'call', amount: 40, toAmount: 70 }
+  });
+  assert.ok(/domination/i.test(h7Rev.explanation) && /stack commitment|multi-street/i.test(h7Rev.explanation), `Hand #7 KQo vs passive 3-bet should discuss domination risk and future stack commitment: ${h7Rev.explanation}`);
+
+  // 7. Item 5: Largest strategic mistake surfaced & caps A+ grade when a massive $11.15 (111.5 BB) blunder occurred + non-punitive wider participation note
+  let st = createInitialStatsState();
+  const goodRev = { street: 'preflop', heroPosition: 'UTG', pot: 15, toCall: 10, chosenAction: { type: 'fold' }, recommendedAction: 'fold', chosenLabel: 'Fold', recommendedLabel: 'Fold', assessment: 'good', assessmentMeta: { isAccurate: true, label: 'Preferred decision' }, mistakeTags: [] };
+  const mockHand = (n) => ({ handNumber: n, board: parseCards('Ah Qh Jc Th 6c'), players: [{ seat: 0, isHuman: true, name: 'You', totalBet: 0, stack: 1000, folded: true, holeCards: parseCards('Js Jd') }], actions: [], showdown: { uncontested: true, payouts: { 0: 0 } } });
+  for (let i = 1; i <= 19; i++) {
+    st = recordCompletedHand(st, { handState: mockHand(i), reviews: [goodRev], snapshots: [{ bigBlind: 10, effectiveToCall: 10 }] });
+  }
+  st = recordCompletedHand(st, {
+    handState: mockHand(25),
+    reviews: [h25CallRev],
+    snapshots: [{ bigBlind: 10, effectiveToCall: 1115 }]
+  });
+  const s = summarizeStats(st.session);
+  assert.equal(s.largestMistake?.handNumber, 25);
+  assert.equal(s.largestMistake?.riskCents, 1115);
+  assert.notEqual(s.decisionGrade, 'A+', 'One massive $11.15 (111.5 BB) river blunder must prevent an A+ process grade');
+  assert.ok(s.sessionInsights.some((x) => x.key === 'largest_costly_mistake'), 'Session insights must prominently highlight the largest costly mistake');
+
+  // Higher participation than recommended WITHOUT frequent loose_preflop trash leaks does NOT claim "entering too many weak pots"
+  const widerMarginalBucket = {
+    ...createInitialStatsState().session,
+    handsPlayed: 60, vpipHands: 16, pfrHands: 8,
+    preflopHands: 60, preflopFolds: 34, preflopRecommendedFolds: 41, // foldDiff = -11.7%
+    totalDecisions: 80, accurateDecisions: 74,
+    mistakes: { ...createInitialStatsState().session.mistakes, loose_preflop: 1 }
+  };
+  const widerSum = summarizeStats(widerMarginalBucket);
+  assert.ok(!/entering too many weak pots/i.test(widerSum.foldContextNote), 'Higher participation via marginal calls without trash leaks should not automatically say "entering too many weak pots"');
+  assert.ok(widerSum.sessionInsights.some((x) => x.key === 'marginal_preflop_entries'));
+});

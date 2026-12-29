@@ -1088,6 +1088,7 @@ export function renderFinishGameSummary(container, { sessionStats, tableState, b
 
     <div class="principle-callout">
       <strong>Preflop Discipline Takeaway:</strong> ${escapeHtml(s.foldContextNote)}
+      ${s.largestMistake ? `<br><strong>Largest Strategic Mistake:</strong> Hand #${s.largestMistake.handNumber} (${escapeHtml(s.largestMistake.street)}, ${formatMoney(s.largestMistake.riskCents)} at risk${s.largestMistake.holeCards ? `, holding ${escapeHtml(s.largestMistake.holeCards)}` : ''}) — ${escapeHtml(s.largestMistake.chosenLabel)} instead of ${escapeHtml(s.largestMistake.recommendedLabel)}.` : ''}
       ${s.sessionInsights?.length ? `<br><strong>Session Pattern:</strong> ${escapeHtml(s.sessionInsights[0].label)} — ${escapeHtml(s.sessionInsights[0].detail)}` : ''}
       ${topLeak ? `<br><strong>#1 Focus Area Next Game:</strong> ${escapeHtml(topLeak.label)} (${topLeak.count}×) — ${escapeHtml(topLeak.advice)}` : ''}
     </div>
@@ -1149,6 +1150,7 @@ export function buildAiSessionSummary({
     s.biggestPotWon ? `- Biggest Pot Won: ${formatMoney(s.biggestPotWon.amount)} gross (net ${formatMoney(s.biggestPotWon.net ?? 0, { signed: true })}, Hand #${s.biggestPotWon.handNumber}, ${s.biggestPotWon.holeCards}, ${s.biggestPotWon.handLabel})` : '- Biggest Pot Won: None',
     s.biggestPotLost ? `- Biggest Pot Lost: ${formatMoney(-s.biggestPotLost.loss, { signed: true })} (Hand #${s.biggestPotLost.handNumber}, ${s.biggestPotLost.holeCards})` : '- Biggest Pot Lost: None',
     s.bestHandMade ? `- Best Hand Made: ${s.bestHandMade.label} (Hand #${s.bestHandMade.handNumber}, ${s.bestHandMade.holeCards})` : '- Best Hand Made: None',
+    s.largestMistake ? `- Largest Strategic Mistake: Hand #${s.largestMistake.handNumber} (${s.largestMistake.street}, ${formatMoney(s.largestMistake.riskCents)} / ${s.largestMistake.riskBB} BB at risk${s.largestMistake.holeCards ? `, ${s.largestMistake.holeCards}` : ''}) — chose ${s.largestMistake.chosenLabel} instead of ${s.largestMistake.recommendedLabel} (${s.largestMistake.assessmentLabel})` : '- Largest Strategic Mistake: None',
     '',
     '## Performance by Street & Mistake Breakdown',
     ...['preflop', 'flop', 'turn', 'river'].map((st) => {

@@ -570,6 +570,13 @@ export function recommendPreflopStrategy(snapshot, { rangeEquity = null } = {}) 
     sources = ['blinds_limpers_gtowizard', 'limping_pokerstars', 'passive_tables_upswing'];
 
     const sbValueRaise = hand.isPremium || hand.notation === 'TT' || hand.notation === 'AQo' || hand.notation === 'AJs' || hand.notation === 'KQs';
+    const sbFlexibleValueRaise =
+      hand.notation === 'KQo' ||
+      hand.notation === 'AJo' ||
+      hand.notation === 'ATs' ||
+      hand.notation === 'KJs' ||
+      hand.notation === '99' ||
+      hand.notation === '88';
 
     const deepMultiLimperOdds = limpers >= 3 && potOdds.ratio >= 8.5;
     const sbMultiLimperComplete =
@@ -577,6 +584,12 @@ export function recommendPreflopStrategy(snapshot, { rangeEquity = null } = {}) 
       (hand.suited || // any two suited cards at 9:1–11:1 pot odds
         (hand.hi >= 11 && hand.lo >= 9) || // K9o, Q9o, J9o
         (hand.gap === 1 && hand.lo >= 8)); // T9o, 98o
+    const sbMultiLimperMarginal =
+      deepMultiLimperOdds &&
+      table.bbPfr <= 0.14 &&
+      ((hand.hi >= 12 && hand.lo >= 7) || // K7o-K8o, Q7o-Q8o (Hand #6: Q7o SB $0.05 at 9:1!)
+        (hand.hi === 11 && hand.lo >= 8) || // J8o
+        (hand.isOffsuitConnector && hand.lo >= 5)); // 87o, 76o, 65o
 
     if (sbValueRaise) {
       primary = 'raise';
@@ -585,25 +598,34 @@ export function recommendPreflopStrategy(snapshot, { rangeEquity = null } = {}) 
       explanation = `With ${hand.notation} in the Small Blind against ${limpers} limper${limpers > 1 ? 's' : ''}, your hand is far ahead of wide limping ranges. Raising larger (~${recommendedSizeBB} BB) builds value from worse calls. ${limpers >= 3 && !hand.isPremium ? 'Because you will act first postflop in a multiway pot, completing is also a lower-variance alternative.' : ''}`;
     } else if ((hand.isSbCompletable || sbMultiLimperComplete) && table.bbPfr <= 0.14) {
       primary = 'call';
-      // Playable hands like KJo, QJo, ATo: completing is preferred; raising can be marginal; folding is conservative
-      if (hand.isSolidPlayable || hand.notation === 'KJo' || hand.notation === 'ATo' || hand.notation === 'QJo') {
+      // Hand #60: KQo/AJo/ATs/KJs/99/88 from SB vs passive limpers -> completing is defensible OOP,
+      // AND raising for value against weaker kings/queens/disconnected callers is a reasonable alternative!
+      if (sbFlexibleValueRaise) {
+        acceptable = ['raise'];
+        marginalActions = ['fold'];
+      } else if (hand.isSolidPlayable || hand.notation === 'KJo' || hand.notation === 'ATo' || hand.notation === 'QJo') {
         marginalActions = ['raise', 'fold'];
       } else {
         acceptable = ['fold'];
       }
-      principle = 'Distinguish discounted Small Blind completion from early-position open-limping';
-      explanation = `Completing the Small Blind with ${hand.notation} is very different from open-limping early: you already posted half a blind and only pay ${formatMoney(toCall)} into a ${formatMoney(snapshot.pot)} pot (${potOdds.ratioLabel}, ${potOdds.requiredEquityPct}% immediate odds) with a passive Big Blind behind (${Math.round(table.bbPfr * 100)}% PFR). Because you will act first postflop against ${limpers} limper${limpers > 1 ? 's' : ''}, completing cheaply is generally preferable to bloating the pot out of position. If the Big Blind raised aggressively or stacks were very short, folding would become more attractive.`;
+      principle = sbFlexibleValueRaise
+        ? 'Balance discounted Small Blind completion with value-raising strong broadways and medium pairs against loose limpers'
+        : 'Distinguish discounted Small Blind completion from early-position open-limping';
+      const raiseAltNote = sbFlexibleValueRaise
+        ? ` Raising larger (~${recommendedSizeBB} BB) is also a reasonable value-oriented alternative against loose-passive opponents who call with weaker Kings, Queens, and disconnected hands, though completing controls positional disadvantage OOP.`
+        : '';
+      explanation = `Completing the Small Blind with ${hand.notation} is very different from open-limping early: you already posted half a blind and only pay ${formatMoney(toCall)} into a ${formatMoney(snapshot.pot)} pot (${potOdds.ratioLabel}, ${potOdds.requiredEquityPct}% immediate odds) with a passive Big Blind behind (${Math.round(table.bbPfr * 100)}% PFR). Because you will act first postflop against ${limpers} limper${limpers > 1 ? 's' : ''}, completing cheaply is defensible.${raiseAltNote} If the Big Blind raised aggressively or stacks were very short, folding would become more attractive.`;
     } else if (hand.isWeakOffsuitAce) {
       primary = 'fold';
       marginalActions = ['call'];
       principle = 'Beware reverse implied odds with weak offsuit Aces out of position';
       explanation = `Even at ${potOdds.ratioLabel} from the Small Blind, ${hand.notation} plays awkwardly out of position against ${limpers} limpers because an Ace-high flop frequently gets outkicked. Folding avoids reverse implied odds, though completing for half a blind is a marginal option if you can fold top pair cleanly under pressure.`;
-    } else if (hand.suited && limpers >= 2 && potOdds.ratio >= 6.5 && table.bbPfr <= 0.14) {
-      // Hand #48 Preflop: weak suited hands like J5s completing SB for $0.05 into $0.35 (7:1) vs passive BB
+    } else if (sbMultiLimperMarginal || (hand.suited && limpers >= 2 && potOdds.ratio >= 6.5 && table.bbPfr <= 0.14)) {
+      // Hand #6 (Q7o SB $0.05 at 9:1) & Hand #48 (J5s SB $0.05 at 7:1): marginal, inexpensive deviation — NOT a major mistake!
       primary = 'fold';
       marginalActions = ['call'];
-      principle = 'Weigh discounted Small Blind pot odds and suitedness against domination and poor position';
-      explanation = `Completing ${hand.notation} from the Small Blind costs only ${formatMoney(toCall)} into ${formatMoney(snapshot.pot)} (${potOdds.ratioLabel}, ${potOdds.requiredEquityPct}% immediate odds) against ${limpers} limpers and a passive Big Blind. Because you act first postflop with a weak kicker that faces domination on single-pair flops, folding is slightly cleaner—but completing for half a blind with suited cards is a defensible marginal option rather than a major mistake (very different from open-limping early).`;
+      principle = 'Weigh steep discounted Small Blind pot odds against kicker domination and poor position';
+      explanation = `Completing ${hand.notation} from the Small Blind costs only ${formatMoney(toCall)} into ${formatMoney(snapshot.pot)} (${potOdds.ratioLabel}, ${potOdds.requiredEquityPct}% immediate odds) against ${limpers} limpers and a passive Big Blind. Because you act first postflop with a weak kicker that faces domination on single-pair flops, folding is cleaner—but completing for half a blind is an inexpensive marginal deviation rather than a substantial mistake.`;
     } else {
       primary = 'fold';
       principle = 'Fold unplayable trash even at discounted Small Blind odds';
@@ -694,6 +716,12 @@ export function recommendPreflopStrategy(snapshot, { rangeEquity = null } = {}) 
         principle = 'Speculative suited hands need deep stacks, position, and low raise risk';
         explanation = `${hand.notation} needs deep stacks and low squeeze risk to justify playing against a limper. Folding keeps you out of tricky multiway spots.`;
       }
+    } else if (isPassiveHomeGame && !isEarly && limperIsUltraLoose && (hand.notation === 'K9o' || hand.notation === 'Q9o' || hand.notation === 'J9o')) {
+      // Hand #51: K9o overlimping HJ after 1 ultra-loose limper -> Fold preferred, 1-BB limp is marginal (NOT a major mistake!)
+      primary = 'fold';
+      marginalActions = ['call'];
+      principle = 'Prefer folding dominated offsuit Kings/Queens from middle position, while recognizing 1-BB limps are minor leaks';
+      explanation = `${hand.notation} from ${pos} (${table.behindCount} players left behind) faces kicker domination against better Kings/Queens and lacks flush potential, so folding is cleaner. Against an ultra-loose limper, overlimping for 1 BB is a marginal, inexpensive deviation rather than a major strategic error—just avoid paying off with weak one-pair hands postflop.`;
     } else {
       primary = 'fold';
       if (hand.isWeakOffsuitAce) {
@@ -759,7 +787,7 @@ export function recommendPreflopStrategy(snapshot, { rangeEquity = null } = {}) 
       isLate &&
       effBB >= 50 &&
       hand.isOffsuitConnector &&
-      hand.lo >= 7; // 87o, 98o, T9o in late position!
+      (hand.lo >= 7 || (isBTN && limpers >= 3 && hand.lo >= 5)); // 87o-T9o on CO/BTN, plus 76o/65o on BTN vs 3+ passive limpers (Hand #55)!
 
     if (valueIso) {
       primary = 'raise';
@@ -1145,8 +1173,14 @@ export function recommendPreflopStrategy(snapshot, { rangeEquity = null } = {}) 
       if (clearlyProfitableOdds) {
         primary = 'call';
         acceptable = ctx.facingAllIn ? [] : ['fold'];
-        principle = 'Do not fold hands whose estimated equity clearly exceeds favorable pot odds';
-        explanation = `Even against ${rangeDesc}, you only need ${reqPct}% equity to call ${formatMoney(toCall)} into ${formatMoney(ctx.eligibleCurrentPot)} (${potOdds.ratioLabel}${ctx.sidePotNote}), while ${hand.notation} carries ~${eqPct}% estimated equity. Folding here would give up too much pot equity for the price.`;
+        const dominationWarn =
+          !ctx.facingAllIn && aggIsPassive && (hand.isOffsuitBroadway || hand.notation === 'KQs' || hand.notation === 'AJs' || hand.notation === 'KJs')
+            ? ` However, be acutely aware of domination risk and future stack commitment: against a passive player’s rare 3-bet (${rangeDesc}), ${hand.notation} is frequently dominated by AK, AQ, KK, or QQ, so flopping top pair can put you in expensive multi-street spots. Folding conservatively is also reasonable if you expect heavy postflop pressure.`
+            : '';
+        principle = dominationWarn
+          ? 'Weigh favorable multiway 3-bet pot odds against domination risk and future stack commitment'
+          : 'Do not fold hands whose estimated equity clearly exceeds favorable pot odds';
+        explanation = `Against ${rangeDesc}, you need ${reqPct}% immediate equity to call ${formatMoney(toCall)} into ${formatMoney(ctx.eligibleCurrentPot)} (${potOdds.ratioLabel}${ctx.sidePotNote}), while ${hand.notation} carries ~${eqPct}% estimated raw equity.${dominationWarn || ' Folding here would give up too much pot equity for the price.'}`;
       } else if (continue3Bet && eq >= req - 0.03) {
         primary = 'call';
         acceptable = hand.notation === 'TT' ? ['fold'] : (ctx.canRaise ? ['raise', 'fold'] : ['fold']);
@@ -1157,11 +1191,14 @@ export function recommendPreflopStrategy(snapshot, { rangeEquity = null } = {}) 
         if (eq >= req && !ctx.facingAllIn) {
           marginalActions = ['call'];
         }
-        principle = `Fold non-premium hands against a ${betLabel} when equity and playability fall short`;
+        principle = `Fold non-premium hands against a ${betLabel} when equity, domination risk, and playability fall short`;
+        const isDominatedBroadway3Bet = aggIsPassive && (hand.isOffsuitBroadway || hand.notation === 'KQs' || hand.notation === 'AJs' || hand.notation === 'KJs');
         const realizationNote =
           eq >= req
-            ? ` Although raw preflop equity (~${eqPct}%) is near the immediate ${reqPct}% price, non-premium hands struggle to realize that equity across future betting rounds against a tight ${betLabel} range.`
-            : ` With only ~${eqPct}% estimated equity against ${rangeDesc} compared to ${reqPct}% required pot odds (${potOdds.ratioLabel}${ctx.sidePotNote}), calling is unprofitable.`;
+            ? isDominatedBroadway3Bet
+              ? ` Although favorable multiway pot odds (${potOdds.ratioLabel}, ${reqPct}% needed vs ~${eqPct}% raw equity) make calling defensible on price alone, ${hand.notation} faces severe domination risk against a passive player’s tight ${betLabel} range (AK, AQ, KK, QQ) and heavy future stack commitment whenever you flop top pair.`
+              : ` Although raw preflop equity (~${eqPct}%) is near the immediate ${reqPct}% price, non-premium hands struggle to realize that equity across future betting rounds against a tight ${betLabel} range.`
+            : ` With only ~${eqPct}% estimated equity against ${rangeDesc} compared to ${reqPct}% required pot odds (${potOdds.ratioLabel}${ctx.sidePotNote}), calling is unprofitable${isDominatedBroadway3Bet ? ' and carries heavy domination risk and future stack commitment' : ''}.`;
         explanation = `A ${betLabel} at a casual loose-passive table heavily represents ${rangeDesc}.${realizationNote} Folding ${hand.notation} preserves your stack for stronger spots.`;
       }
     }
@@ -1235,16 +1272,17 @@ function evaluatePreflopDecision(snapshot, rangeEquity) {
       assessment = 'likely_mistake';
       mistakeTags.push('open_limp');
     } else if (chosen === 'call' && rec.primary === 'fold') {
-      // Section 7: Do not grade a 1 BB speculative suited/connected limp in late position or SB as a significant_mistake;
-      // reserve significant_mistake for genuinely poor disconnected trash (72o, J3o, Q4o) or dominated weak offsuit Aces!
-      const cheapSpeculativeLimp =
+      // Section 7 / Item 1: Distinguish minor inexpensive 1-BB limps from substantial strategic errors;
+      // reserve significant_mistake for genuinely poor disconnected trash (72o, J3o, Q4o) or dominated weak offsuit Aces (A6o, early A9o)!
+      const isDisconnectedTrash = !rec.hand.suited && !rec.hand.pair && !rec.hand.isOffsuitConnector && rec.hand.gap >= 3 && rec.hand.hi <= 12 && rec.hand.lo <= 6;
+      const cheapMinorLimp =
         chosenRaw === 'limp' &&
         (snapshot.toCall || 0) <= bb &&
         rec.table.isLoosePassiveTable &&
-        ['CO', 'BTN', 'BTN/SB', 'SB'].includes(snapshot.heroPosition) &&
         !rec.hand.isWeakOffsuitAce &&
-        (rec.hand.suited || rec.hand.isOffsuitConnector || rec.hand.isSmallPair || rec.hand.isBorderlineOffsuitBroadway);
-      assessment = cheapSpeculativeLimp
+        !isDisconnectedTrash &&
+        !(snapshot.heroPosition === 'UTG' && (rec.hand.isDominatedOffsuitAce || rec.hand.isOffsuitConnector));
+      assessment = cheapMinorLimp
         ? 'likely_mistake'
         : rec.hand.isWeakOffsuitAce || rec.hand.tier === 'trash'
           ? 'significant_mistake'

@@ -36,6 +36,7 @@ export function createEmptyBucket() {
     biggestPotWon: null,
     biggestPotLost: null,
     bestHandMade: null,
+    largestMistake: null,
     streetOpportunities: { preflop: 0, flop: 0, turn: 0, river: 0 },
     streetFolds: { preflop: 0, flop: 0, turn: 0, river: 0 },
     mistakes: {
@@ -387,6 +388,28 @@ function updateBucket(bucket, {
       if (isAcc) b.bigPotAccurate = (b.bigPotAccurate || 0) + 1;
     }
 
+    // Track the single largest strategic mistake by financial exposure & severity so one costly error isn't hidden by routine folds
+    if (rev.assessment === 'likely_mistake' || rev.assessment === 'significant_mistake') {
+      const sevMult = rev.assessment === 'significant_mistake' ? 1.5 : 1.0;
+      const impactScore = riskCents * sevMult;
+      if (!b.largestMistake || impactScore > (b.largestMistake.impactScore || 0)) {
+        b.largestMistake = {
+          handNumber,
+          street: rev.street,
+          pot: rev.pot || 0,
+          riskCents,
+          riskBB: Number(riskBB.toFixed(1)),
+          holeCards: holeLabel,
+          chosenLabel: rev.chosenLabel || '',
+          recommendedLabel: rev.recommendedLabel || '',
+          assessment: rev.assessment,
+          assessmentLabel: rev.assessmentMeta?.label || rev.assessment,
+          principle: rev.principle || '',
+          impactScore
+        };
+      }
+    }
+
     const st = rev.street;
     if (b.byStreet[st]) {
       b.byStreet[st].total += 1;
@@ -516,8 +539,11 @@ export function summarizeStats(bucket) {
 
   let foldContextNote = 'Play a few hands to compare your preflop fold rate against the specific spots you faced.';
   if (bucket.preflopHands >= 3) {
-    if (foldDiff <= -8) {
-      foldContextNote = `You folded ${actualPreflopFoldPct}% preflop vs ${recommendedPreflopFoldPct}% recommended for the exact hands and positions you were dealt — you are entering too many weak pots.${smallSampleNote}`;
+    const looseLeakCount = bucket.mistakes.loose_preflop || 0;
+    if (foldDiff <= -8 && looseLeakCount >= 3) {
+      foldContextNote = `You folded ${actualPreflopFoldPct}% preflop vs ${recommendedPreflopFoldPct}% recommended for the exact hands and positions you were dealt (with ${looseLeakCount} loose preflop leaks) — trim weak offsuit entries while keeping profitable speculative overlimps.${smallSampleNote}`;
+    } else if (foldDiff <= -8) {
+      foldContextNote = `You folded ${actualPreflopFoldPct}% preflop vs ${recommendedPreflopFoldPct}% recommended for your exact spots, mostly via marginal/borderline calls rather than major preflop leaks — review those specific marginal entries rather than assuming high participation alone is wrong.${smallSampleNote}`;
     } else if (foldDiff >= 8) {
       foldContextNote = `You folded ${actualPreflopFoldPct}% preflop vs ${recommendedPreflopFoldPct}% recommended for your exact spots — you may be passing up profitable value raises or inexpensive speculative overlimps.${smallSampleNote}`;
     } else if (vpipPct <= 24 && pfrPct < 12 && vpipPfrGap >= 6 && strategicOverlimps < 3) {
@@ -527,14 +553,28 @@ export function summarizeStats(bucket) {
     }
   }
 
-  // Session-level diagnostic tags (distinguishes discipline vs tightness, strategic overlimping vs passivity, missed raises/overlimps)
+  // Session-level diagnostic tags (distinguishes discipline vs tightness, strategic overlimping vs passivity, missed raises/overlimps, and largest costly error)
   const sessionInsights = [];
+  const largestMistake = bucket.largestMistake || null;
+  if (largestMistake && largestMistake.riskBB >= 20) {
+    sessionInsights.push({
+      key: 'largest_costly_mistake',
+      label: `Largest strategic mistake: Hand #${largestMistake.handNumber} (${largestMistake.street}, ~${largestMistake.riskBB} BB at risk)`,
+      detail: `Chose ${largestMistake.chosenLabel} instead of ${largestMistake.recommendedLabel}${largestMistake.holeCards ? ` with ${largestMistake.holeCards}` : ''}. Even with high overall accuracy, one large postflop error can outweigh dozens of routine correct folds.`
+    });
+  }
   if (bucket.handsPlayed >= 5) {
-    if (foldDiff <= -8 || (bucket.mistakes.loose_preflop || 0) >= 3) {
+    if ((bucket.mistakes.loose_preflop || 0) >= 3 && foldDiff <= -8) {
       sessionInsights.push({
         key: 'too_loose_preflop',
         label: 'Playing too many weak hands',
-        detail: `Preflop fold rate (${actualPreflopFoldPct}%) is below the ${recommendedPreflopFoldPct}% recommended for your exact spots—trim disconnected offsuit junk while keeping speculative suited/pair overlimps.`
+        detail: `Preflop fold rate (${actualPreflopFoldPct}%) is below the ${recommendedPreflopFoldPct}% recommended for your exact spots with ${bucket.mistakes.loose_preflop} loose preflop errors—trim disconnected offsuit junk while keeping speculative suited/pair overlimps.`
+      });
+    } else if (foldDiff <= -8) {
+      sessionInsights.push({
+        key: 'marginal_preflop_entries',
+        label: 'Slightly wider participation via marginal calls',
+        detail: `Preflop fold rate (${actualPreflopFoldPct}%) ran below the ${recommendedPreflopFoldPct}% baseline without frequent trash-hand leaks—review the specific marginal spots individually rather than treating higher participation as automatically wrong.`
       });
     } else if (foldDiff >= 8 || (bucket.mistakes.incorrect_fold || 0) >= 3) {
       sessionInsights.push({
@@ -710,12 +750,13 @@ export function summarizeStats(bucket) {
   const bigPotAccurate = bucket.bigPotAccurate || 0;
   const bigPotAccuracyPct = pct(bigPotAccurate, bigPotDecisions);
 
-  // Process-based session grade factoring in impact-weighted score so expensive postflop mistakes cannot earn an A+
+  // Process-based session grade factoring in impact-weighted score AND capping the grade when one massive blunder occurred
   const gradeBasis = (bucket.weightedTotalSum || 0) > 0 ? Math.min(accuracyPct, impactWeightedPct) : accuracyPct;
+  const hasMassiveBlunder = Boolean(largestMistake && largestMistake.assessment === 'significant_mistake' && largestMistake.riskBB >= 40);
   let decisionGrade = '—';
   if (bucket.totalDecisions >= 3) {
-    if (gradeBasis >= 90) decisionGrade = 'A+';
-    else if (gradeBasis >= 84) decisionGrade = 'A';
+    if (gradeBasis >= 90 && !hasMassiveBlunder) decisionGrade = 'A+';
+    else if (gradeBasis >= 84 && !hasMassiveBlunder) decisionGrade = 'A';
     else if (gradeBasis >= 78) decisionGrade = 'B+';
     else if (gradeBasis >= 70) decisionGrade = 'B';
     else if (gradeBasis >= 62) decisionGrade = 'C+';
@@ -783,6 +824,7 @@ export function summarizeStats(bucket) {
     biggestPotWon: bucket.biggestPotWon || null,
     biggestPotLost: bucket.biggestPotLost || null,
     bestHandMade: bucket.bestHandMade || null,
+    largestMistake,
     preflopFolds: bucket.preflopFolds,
     preflopRaises: bucket.preflopRaises,
     preflopLimps: bucket.preflopLimps,
