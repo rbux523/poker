@@ -192,6 +192,27 @@ export const STRATEGY_SOURCES = {
     title: 'r/poker — Beating Home Games With Lots of Limpers and Family Pots',
     url: 'https://www.reddit.com/r/poker/comments/e9d4l4/',
     summary: 'Practical tips for family-pot home games: nut-making speculative hands preflop, relentless value betting when you connect, and disciplined folds when you miss.'
+  },
+  reddit_home_vpip_1: {
+    id: 'reddit_home_vpip_1',
+    category: 'Community Discussion (Supplemental)',
+    title: 'r/poker — Home-Game VPIP & Playing Speculative Hands Against Limpers',
+    url: 'https://www.reddit.com/r/poker/comments/102693s/',
+    summary: 'Anecdotal home-game discussion comparing ~20–30% VPIP speculative participation against ultra-loose casual tables.'
+  },
+  reddit_home_vpip_2: {
+    id: 'reddit_home_vpip_2',
+    category: 'Community Discussion (Supplemental)',
+    title: 'r/poker — Navigating Loose-Passive Friends’ Home Games',
+    url: 'https://www.reddit.com/r/poker/comments/1chz06q/',
+    summary: 'Community perspectives on balancing fun participation, selective overlimping, and strong postflop value discipline.'
+  },
+  reddit_home_vpip_3: {
+    id: 'reddit_home_vpip_3',
+    category: 'Community Discussion (Supplemental)',
+    title: 'r/poker — Overlimping vs Raising in High-VPIP Casual Home Games',
+    url: 'https://www.reddit.com/r/poker/comments/1hb3cz1/',
+    summary: 'Anecdotal discussion on playing wider speculative overlimps in late position against passive opponents who rarely 3-bet.'
   }
 };
 

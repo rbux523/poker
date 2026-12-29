@@ -22,6 +22,9 @@ export function createEmptyBucket() {
     preflopRecommendedFolds: 0,
     preflopRaises: 0,
     preflopLimps: 0,
+    strategicOverlimps: 0,
+    missedSpeculativeOverlimps: 0,
+    missedValueRaises: 0,
     vpipHands: 0,
     pfrHands: 0,
     flopsSeen: 0,
@@ -311,14 +314,28 @@ function updateBucket(bucket, {
     };
   }
 
-  // Track first preflop decision for contextual fold-rate comparison
+  // Track first preflop decision for contextual fold-rate comparison & strategic overlimp / value-raise feedback
   const firstPreflop = reviews.find((r) => r.street === 'preflop');
   if (firstPreflop) {
     b.preflopHands += 1;
-    if (firstPreflop.chosenAction?.type === 'fold') b.preflopFolds += 1;
-    if (firstPreflop.recommendedAction === 'fold') b.preflopRecommendedFolds += 1;
-    if (['raise', 'reraise', 'allin_raise'].includes(firstPreflop.chosenAction?.type)) b.preflopRaises += 1;
-    if (firstPreflop.chosenAction?.type === 'limp') b.preflopLimps += 1;
+    const preChosen = firstPreflop.chosenAction?.type;
+    const preRec = firstPreflop.recommendedAction;
+    if (preChosen === 'fold') b.preflopFolds += 1;
+    if (preRec === 'fold') b.preflopRecommendedFolds += 1;
+    if (['raise', 'reraise', 'allin_raise'].includes(preChosen)) b.preflopRaises += 1;
+    if (preChosen === 'limp') b.preflopLimps += 1;
+
+    // Distinguish strategic overlimps from missed speculative overlimps & missed preflop value raises
+    const isLimpSit = /limper|unopened|small blind/i.test(firstPreflop.situationLabel || '');
+    if ((preChosen === 'limp' || preChosen === 'call') && isLimpSit && firstPreflop.assessmentMeta?.isAccurate) {
+      b.strategicOverlimps = (b.strategicOverlimps || 0) + 1;
+    }
+    if (preChosen === 'fold' && preRec === 'call' && /limper|small blind/i.test(firstPreflop.situationLabel || '')) {
+      b.missedSpeculativeOverlimps = (b.missedSpeculativeOverlimps || 0) + 1;
+    }
+    if (preRec === 'raise' && !['raise', 'reraise', 'allin_raise'].includes(preChosen) && !firstPreflop.assessmentMeta?.isAccurate) {
+      b.missedValueRaises = (b.missedValueRaises || 0) + 1;
+    }
   }
 
   let handAccurate = 0;
@@ -479,51 +496,90 @@ export function summarizeStats(bucket) {
   const foldDiff = Number((actualPreflopFoldPct - recommendedPreflopFoldPct).toFixed(1));
 
   const vpipPfrGap = Number((vpipPct - pfrPct).toFixed(1));
+  const strategicOverlimps = bucket.strategicOverlimps || 0;
+  const missedSpeculativeOverlimps = bucket.missedSpeculativeOverlimps || 0;
+  const missedValueRaises = bucket.missedValueRaises || 0;
+
+  let vpipBand = 'Not enough hands yet';
+  if (bucket.handsPlayed >= 3) {
+    if (vpipPct < 15) vpipBand = 'Potentially overly restrictive (<15%)';
+    else if (vpipPct < 20) vpipBand = 'Conservative (15–20%)';
+    else if (vpipPct <= 30) vpipBand = 'Recommended home-game range (20–30%, ~25% central benchmark)';
+    else if (vpipPct <= 35) vpipBand = 'Looser approach (30–35%, requires stronger postflop discipline)';
+    else vpipBand = 'Increasingly loose for a beginner (>35%)';
+  }
+
   const smallSampleNote =
     bucket.handsPlayed > 0 && bucket.handsPlayed < 100
-      ? ` (${bucket.handsPlayed} hands is a small sample—evaluate decisions by the exact spots dealt rather than chasing a fixed VPIP number.)`
+      ? ` (${bucket.handsPlayed} hands is a small sample—never enter extra hands just to hit a VPIP number; judge decisions by the exact cards and spots dealt.)`
       : '';
 
   let foldContextNote = 'Play a few hands to compare your preflop fold rate against the specific spots you faced.';
   if (bucket.preflopHands >= 3) {
     if (foldDiff <= -8) {
-      foldContextNote = `You folded ${actualPreflopFoldPct}% preflop vs ${recommendedPreflopFoldPct}% recommended for the exact hands and positions you were dealt — you are entering too many marginal pots.${smallSampleNote}`;
+      foldContextNote = `You folded ${actualPreflopFoldPct}% preflop vs ${recommendedPreflopFoldPct}% recommended for the exact hands and positions you were dealt — you are entering too many weak pots.${smallSampleNote}`;
     } else if (foldDiff >= 8) {
-      foldContextNote = `You folded ${actualPreflopFoldPct}% preflop vs ${recommendedPreflopFoldPct}% recommended for your exact spots — you may be passing up profitable playable hands.${smallSampleNote}`;
-    } else if (vpipPct <= 24 && pfrPct < 12 && vpipPfrGap >= 6) {
-      foldContextNote = `Your preflop fold rate (${actualPreflopFoldPct}%) tracks your exact spots (${recommendedPreflopFoldPct}% recommended), but your VPIP (${vpipPct}%) vs PFR (${pfrPct}%) shows passive entries — look for more value-raising opportunities with playable hands rather than folding more.${smallSampleNote}`;
+      foldContextNote = `You folded ${actualPreflopFoldPct}% preflop vs ${recommendedPreflopFoldPct}% recommended for your exact spots — you may be passing up profitable value raises or inexpensive speculative overlimps.${smallSampleNote}`;
+    } else if (vpipPct <= 24 && pfrPct < 12 && vpipPfrGap >= 6 && strategicOverlimps < 3) {
+      foldContextNote = `Your preflop fold rate (${actualPreflopFoldPct}%) tracks your exact spots (${recommendedPreflopFoldPct}% recommended), but your VPIP (${vpipPct}%) vs PFR (${pfrPct}%) shows passive entries — look for more value-raising opportunities with strong hands rather than folding more.${smallSampleNote}`;
     } else {
-      foldContextNote = `Your preflop fold rate (${actualPreflopFoldPct}%) closely tracks the ${recommendedPreflopFoldPct}% recommended for the exact situations you encountered.${smallSampleNote}`;
+      foldContextNote = `Your preflop fold rate (${actualPreflopFoldPct}%) closely tracks the ${recommendedPreflopFoldPct}% recommended for the exact situations you encountered (remember: VPIP ${vpipPct}% measures voluntary preflop entries, not 100% minus your fold rate, because free Big Blind checks count toward Flops Seen ${flopsSeenPct}% rather than VPIP).${smallSampleNote}`;
     }
   }
 
-  // Session-level diagnostic tags (distinguishes tightness, passive entry, missed raises/value, bad calls, draw errors)
+  // Session-level diagnostic tags (distinguishes discipline vs tightness, strategic overlimping vs passivity, missed raises/overlimps)
   const sessionInsights = [];
   if (bucket.handsPlayed >= 5) {
     if (foldDiff <= -8 || (bucket.mistakes.loose_preflop || 0) >= 3) {
       sessionInsights.push({
         key: 'too_loose_preflop',
         label: 'Playing too many weak hands',
-        detail: `Preflop fold rate (${actualPreflopFoldPct}%) is below the ${recommendedPreflopFoldPct}% recommended for your exact spots.`
+        detail: `Preflop fold rate (${actualPreflopFoldPct}%) is below the ${recommendedPreflopFoldPct}% recommended for your exact spots—trim disconnected offsuit junk while keeping speculative suited/pair overlimps.`
       });
     } else if (foldDiff >= 8 || (bucket.mistakes.incorrect_fold || 0) >= 3) {
       sessionInsights.push({
         key: 'too_tight_preflop',
         label: 'Folding playable hands',
-        detail: `You folded ${actualPreflopFoldPct}% vs ${recommendedPreflopFoldPct}% recommended for your exact spots—look for playable openings in middle/late position and discounted Small Blind completions.`
+        detail: `You folded ${actualPreflopFoldPct}% vs ${recommendedPreflopFoldPct}% recommended for your exact spots—look for strong value opens, late-position speculative overlimps, and discounted Small Blind completions.`
+      });
+    } else if (vpipPct < 20 && Math.abs(foldDiff) < 8) {
+      sessionInsights.push({
+        key: 'appropriate_discipline_low_vpip',
+        label: 'Appropriate discipline on a tight card run',
+        detail: `Your VPIP (${vpipPct}%) sits below the 20–30% long-term Casual Home Game benchmark, but your folds closely matched the ${recommendedPreflopFoldPct}% recommended for the exact hands dealt—stay patient rather than forcing weak hands.`
       });
     }
-    if (vpipPct <= 24 && pfrPct < 12 && vpipPfrGap >= 6) {
+    if (missedSpeculativeOverlimps >= 2) {
+      sessionInsights.push({
+        key: 'missed_speculative_overlimps',
+        label: 'Missed speculative overlimping opportunities',
+        detail: `You folded ${missedSpeculativeOverlimps} inexpensive multiway spots where limping behind with a small pair, suited connector, suited Ace, or discounted Small Blind hand was favorable.`
+      });
+    }
+    if (missedValueRaises >= 2) {
+      sessionInsights.push({
+        key: 'missed_value_raises',
+        label: 'Missed preflop value-raising opportunities',
+        detail: `You missed ${missedValueRaises} preflop raises with strong hands—raise strong pairs and broadways for value against wide home-game callers.`
+      });
+    }
+    if (vpipPct <= 24 && pfrPct < 12 && vpipPfrGap >= 6 && (strategicOverlimps < 3 || missedValueRaises >= 1)) {
       sessionInsights.push({
         key: 'insufficient_aggression',
         label: 'Insufficient preflop aggression (too passive, not too loose)',
-        detail: `VPIP ${vpipPct}% / PFR ${pfrPct}% (typical 6-handed TAG home-game benchmark: ~18–25% VPIP, ~13–20% PFR over large samples). Don't fold even more—raise more of your good playable hands for value instead of limping or checking passively.`
+        detail: `VPIP ${vpipPct}% / PFR ${pfrPct}% (Casual Home Game long-term benchmark: ~20–30% VPIP with ~25% center and selective value raising). Don't fold even more—raise more of your strong hands for value while reserving overlimps for speculative hands.`
       });
     } else if ((bucket.mistakes.open_limp || 0) + (bucket.mistakes.overlimp_mistake || 0) >= 2) {
       sessionInsights.push({
         key: 'passive_entries',
-        label: 'Entering pots too passively',
-        detail: `Logged ${bucket.mistakes.open_limp || 0} open-limp and ${bucket.mistakes.overlimp_mistake || 0} overlimp mistakes. Prefer raising strong hands for value while reserving overlimping for speculative hands in favorable spots.`
+        label: 'Unnecessary preflop passivity',
+        detail: `Logged ${bucket.mistakes.open_limp || 0} open-limp and ${bucket.mistakes.overlimp_mistake || 0} overlimp mistakes. Distinguish strategic overlimping (small pairs, suited connectors, suited Aces) from limping strong value hands or weak offsuit junk.`
+      });
+    } else if (strategicOverlimps >= 2 && (bucket.mistakes.overlimp_mistake || 0) === 0) {
+      sessionInsights.push({
+        key: 'strategic_overlimping',
+        label: 'Smart selective overlimping',
+        detail: `You made ${strategicOverlimps} disciplined speculative overlimp/completion plays without leaking chips on weak offsuit traps.`
       });
     }
     if ((bucket.mistakes.missed_value || 0) >= 2) {
@@ -550,8 +606,8 @@ export function summarizeStats(bucket) {
     if (sessionInsights.length === 0) {
       sessionInsights.push({
         key: 'tag_on_track',
-        label: 'Solid Tight-Aggressive foundation',
-        detail: `VPIP ${vpipPct}% / PFR ${pfrPct}% tracks well for the spots dealt (long-term 6-handed TAG benchmark: ~18–25% VPIP, ~13–20% PFR with a small gap).`
+        label: 'Solid home-game strategy foundation',
+        detail: `VPIP ${vpipPct}% / PFR ${pfrPct}% tracks well for the spots dealt (Casual Home Game long-term benchmark: ~20–30% VPIP with ~25% center, combining value raises with selective speculative overlimps).`
       });
     }
   }
@@ -667,23 +723,25 @@ export function summarizeStats(bucket) {
     else decisionGrade = 'Needs Work';
   }
 
-  // Playstyle label from realized session tendencies (with sample-size awareness & TAG benchmarks)
+  // Playstyle label from realized session tendencies (Casual Home Game 20–30% VPIP benchmark + selective overlimping)
   let playstyleLabel = 'Not enough hands yet';
   if (bucket.handsPlayed >= 3) {
-    if (vpipPct >= 17 && vpipPct <= 28 && pfrPct >= 12 && vpipPfrGap <= 9) {
-      playstyleLabel = 'Tight-Aggressive (TAG)';
-    } else if (vpipPct < 17 && pfrPct >= 11) {
-      playstyleLabel = 'Very Tight-Aggressive (Selective)';
-    } else if (vpipPct <= 28 && pfrPct < 12) {
-      playstyleLabel = 'Tight-Passive (Needs More Value Raises)';
-    } else if (vpipPct >= 45 && pfrPct <= 10) {
+    if (vpipPct >= 20 && vpipPct <= 30 && pfrPct >= 11) {
+      playstyleLabel = 'Exploitative Home-Game TAG (Recommended Range)';
+    } else if (vpipPct >= 15 && vpipPct < 20 && pfrPct >= 11) {
+      playstyleLabel = 'Conservative TAG (15–20% VPIP)';
+    } else if (vpipPct < 15) {
+      playstyleLabel = 'Very Tight (<15% VPIP)';
+    } else if (vpipPct <= 30 && pfrPct < 11) {
+      playstyleLabel = strategicOverlimps >= 3 && (bucket.mistakes.overlimp_mistake || 0) === 0
+        ? 'Selective Limp/Value Home-Game Style'
+        : 'Tight-Passive (Needs More Value Raises)';
+    } else if (vpipPct <= 35) {
+      playstyleLabel = 'Looser Home-Game Style (30–35% VPIP)';
+    } else if (pfrPct <= 10) {
       playstyleLabel = 'Loose-Passive (Limping Too Wide)';
-    } else if (vpipPct >= 45) {
-      playstyleLabel = 'Loose-Aggressive (Action Player)';
-    } else if (pfrPct >= 14) {
-      playstyleLabel = 'Balanced-Aggressive';
     } else {
-      playstyleLabel = 'Recreational / Slightly Passive';
+      playstyleLabel = 'Loose-Aggressive (35%+ VPIP)';
     }
   }
 
@@ -704,10 +762,16 @@ export function summarizeStats(bucket) {
     vpipPct,
     pfrPct,
     vpipPfrGap,
+    vpipBand,
+    strategicOverlimps,
+    missedSpeculativeOverlimps,
+    missedValueRaises,
     tagBenchmarks: {
-      vpipRange: '18–25%',
+      vpipRange: '20–30%',
+      vpipCenter: '25%',
       pfrRange: '13–20%',
-      note: 'Approximate long-term 6-handed loose-passive home-game TAG benchmarks (not mandatory targets; judge short sessions by the exact hands dealt).'
+      vpipDefinition: 'VPIP measures voluntary preflop entries (calls, limps, SB completions, raises)—not 100% minus preflop fold rate (free BB checks count toward Flops Seen, not VPIP).',
+      note: 'Approximate long-term Casual Home Game educational benchmarks (<15% potentially restrictive, 15–20% conservative, 20–30% recommended with ~25% center, 30–35% looser, >35% increasingly loose). Never play extra hands just to hit a number.'
     },
     sessionInsights,
     flopsSeenPct,

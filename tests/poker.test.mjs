@@ -3193,7 +3193,8 @@ test('TAG session review regressions: river check-fold rate, VPIP/PFR/flops-seen
   const tpSum = summarizeStats(mockTightPassive);
   assert.ok(tpSum.sessionInsights.some((x) => x.key === 'insufficient_aggression'), 'Low VPIP + low PFR must diagnose insufficient preflop aggression');
   assert.ok(/small sample/i.test(tpSum.foldContextNote), '63-hand session must include small-sample caveat');
-  assert.equal(tpSum.tagBenchmarks.vpipRange, '18–25%');
+  assert.equal(tpSum.tagBenchmarks.vpipRange, '20–30%');
+  assert.equal(tpSum.tagBenchmarks.vpipCenter, '25%');
   assert.equal(tpSum.tagBenchmarks.pfrRange, '13–20%');
 
   // 3. Sections 2 & 3: Preflop TAG ranges against 78% VPIP loose-passive limpers
@@ -3334,11 +3335,12 @@ test('Casual Home Game 3-tier preflop strategy: Raise for Value, Speculative Lim
     ['6h 4h', 'HJ', 'good'],
     ['As 4s', 'HJ', 'good'],
     ['Ts 9s', 'CO', 'reasonable'], // Raise preferred, Speculative Limp accepted!
-    ['6s 5s', 'UTG', 'reasonable'] // Fold preferred UTG, Speculative Limp accepted in passive home game!
+    ['6s 5s', 'UTG', 'marginal'] // Fold preferred UTG, Speculative Limp marginal (not a mistake) in passive home game!
   ];
   for (const [cards, pos, expectedMin] of specUnopenedHJ) {
     const rev = evaluateDecision(makeSnap({ pos, cards, limpers: 0, pot: 15, behindCount: pos === 'UTG' ? 5 : pos === 'HJ' ? 4 : 3, chosen: { type: 'limp', amount: 10, toAmount: 10 } }));
-    assert.ok(['good', 'reasonable'].includes(rev.assessment), `Speculative limp with ${cards} from ${pos} in Casual Home Game should be good/reasonable (expected ${expectedMin}), got ${rev.assessment}`);
+    const allowed = expectedMin === 'marginal' ? ['good', 'reasonable', 'marginal'] : ['good', 'reasonable'];
+    assert.ok(allowed.includes(rev.assessment), `Speculative limp with ${cards} from ${pos} in Casual Home Game should be ${allowed.join('/')} (expected ${expectedMin}), got ${rev.assessment}`);
     assert.equal(rev.assessmentMeta.isMistake, false);
   }
 
@@ -3372,4 +3374,120 @@ test('Casual Home Game 3-tier preflop strategy: Raise for Value, Speculative Lim
   }));
   assert.equal(tagLimp.recommendedAction, 'fold', 'At a Tight-Aggressive table, 64s HJ unopened should Fold (not open-limp)');
   assert.equal(tagLimp.assessmentMeta.isMistake, true);
+});
+
+test('Casual Home Game Section 5 regression matrix (12 hands vs multiple passive limpers), early-vs-late position, VPIP bands & session feedback', () => {
+  const casualOpps = TABLE_PRESETS.casual_home.opponents();
+  const makeLateMultiLimpSnap = (cards, chosen, extra = {}) => ({
+    decisionIndex: 0,
+    street: 'preflop',
+    heroSeat: 0,
+    heroPosition: 'BTN',
+    heroCards: parseCards(cards),
+    board: [],
+    pot: 45,
+    toCall: 10,
+    effectiveToCall: 10,
+    currentBet: 10,
+    heroStack: 1000,
+    bigBlind: 10,
+    smallBlind: 5,
+    effectiveStack: 1000,
+    limpersBefore: 3,
+    raisesBefore: 0,
+    opponentsInHand: casualOpps.map((o, i) => ({ ...o, seat: i + 1, preflopAction: i < 3 ? 'limp' : 'none' })),
+    playersLeftToAct: casualOpps.slice(3, 5).map((o, i) => ({ ...o, seat: i + 4 })),
+    streetActions: [
+      { street: 'preflop', seat: 1, type: 'limp', amount: 10, toAmount: 10 },
+      { street: 'preflop', seat: 2, type: 'limp', amount: 10, toAmount: 10 },
+      { street: 'preflop', seat: 3, type: 'limp', amount: 10, toAmount: 10 }
+    ],
+    legalActions: { canFold: true, canCall: true, canRaise: true },
+    chosenAction: chosen,
+    ...extra
+  });
+
+  // 1. Value raises: KK, AQo, KQs -> Raise for value
+  for (const cards of ['Ks Kh', 'As Qd', 'Ks Qs']) {
+    const rev = evaluateDecision(makeLateMultiLimpSnap(cards, { type: 'raise', amount: 60, toAmount: 60 }));
+    assert.equal(rev.recommendedAction, 'raise', `${cards} vs 3 limpers on BTN must Raise for value`);
+    assert.equal(rev.assessment, 'good');
+  }
+
+  // 2. Reasonable overlimps: 44, 76s, 97s -> Limp behind is Good/Reasonable
+  for (const cards of ['4s 4d', '7s 6s', '9s 7s']) {
+    const rev = evaluateDecision(makeLateMultiLimpSnap(cards, { type: 'limp', amount: 10, toAmount: 10 }));
+    assert.equal(rev.recommendedAction, 'call', `${cards} vs 3 passive limpers on BTN should prefer Overlimp`);
+    assert.equal(rev.assessment, 'good');
+  }
+
+  // 3. A5s: Limp OR Raise both accepted!
+  const a5sLimp = evaluateDecision(makeLateMultiLimpSnap('As 5s', { type: 'limp', amount: 10, toAmount: 10 }));
+  const a5sRaise = evaluateDecision(makeLateMultiLimpSnap('As 5s', { type: 'raise', amount: 60, toAmount: 60 }));
+  assert.ok(['good', 'reasonable'].includes(a5sLimp.assessment), `A5s overlimp should be good/reasonable, got ${a5sLimp.assessment}`);
+  assert.ok(['good', 'reasonable'].includes(a5sRaise.assessment), `A5s value raise should be good/reasonable, got ${a5sRaise.assessment}`);
+
+  // 4. Q7s & 98o on BTN vs 3 passive limpers: Marginal (NOT significant_mistake!)
+  for (const cards of ['Qs 7s', '9h 8d']) {
+    const foldRev = evaluateDecision(makeLateMultiLimpSnap(cards, { type: 'fold', amount: 0, toAmount: 0 }));
+    const limpRev = evaluateDecision(makeLateMultiLimpSnap(cards, { type: 'limp', amount: 10, toAmount: 10 }));
+    assert.equal(foldRev.assessment, 'good', `Folding ${cards} on BTN vs 3 limpers is clean`);
+    assert.equal(limpRev.assessment, 'marginal', `Limping ${cards} on BTN vs 3 passive limpers deep should be marginal (NOT significant_mistake), got ${limpRev.assessment}`);
+  }
+
+  // 5. J3o, Q4o, 72o: Clear Folds (limping is still a mistake!)
+  for (const cards of ['Jc 3d', 'Qh 4c', '7d 2s']) {
+    const foldRev = evaluateDecision(makeLateMultiLimpSnap(cards, { type: 'fold', amount: 0, toAmount: 0 }));
+    const limpRev = evaluateDecision(makeLateMultiLimpSnap(cards, { type: 'limp', amount: 10, toAmount: 10 }));
+    assert.equal(foldRev.recommendedAction, 'fold');
+    assert.equal(foldRev.assessment, 'good');
+    assert.equal(limpRev.assessmentMeta.isMistake, true, `Limping ${cards} must still be graded a mistake`);
+  }
+
+  // 6. Section 4: Early position (UTG) still prefers Raise or Fold first-in (never assumes 5 behind will all limp),
+  // while giving limited speculative flexibility for 44/A5s at exceptionally passive deep-stack tables!
+  const utg44Fold = evaluateDecision({
+    decisionIndex: 0, street: 'preflop', heroSeat: 0, heroPosition: 'UTG',
+    heroCards: parseCards('4s 4d'), board: [], pot: 15, toCall: 10, effectiveToCall: 10, currentBet: 10,
+    heroStack: 1000, bigBlind: 10, smallBlind: 5, effectiveStack: 1000, limpersBefore: 0, raisesBefore: 0,
+    opponentsInHand: casualOpps.map((o, i) => ({ ...o, seat: i + 1 })),
+    playersLeftToAct: casualOpps.map((o, i) => ({ ...o, seat: i + 1 })),
+    streetActions: [], legalActions: { canFold: true, canCall: true, canRaise: true },
+    chosenAction: { type: 'fold', amount: 0, toAmount: 0 }
+  });
+  const utg44Limp = evaluateDecision({
+    decisionIndex: 0, street: 'preflop', heroSeat: 0, heroPosition: 'UTG',
+    heroCards: parseCards('4s 4d'), board: [], pot: 15, toCall: 10, effectiveToCall: 10, currentBet: 10,
+    heroStack: 1000, bigBlind: 10, smallBlind: 5, effectiveStack: 1000, limpersBefore: 0, raisesBefore: 0,
+    opponentsInHand: casualOpps.map((o, i) => ({ ...o, seat: i + 1 })),
+    playersLeftToAct: casualOpps.map((o, i) => ({ ...o, seat: i + 1 })),
+    streetActions: [], legalActions: { canFold: true, canCall: true, canRaise: true },
+    chosenAction: { type: 'limp', amount: 10, toAmount: 10 }
+  });
+  assert.equal(utg44Fold.recommendedAction, 'fold', 'UTG unopened should still prefer raising or folding first-in');
+  assert.equal(utg44Fold.assessment, 'good');
+  assert.equal(utg44Limp.assessment, 'reasonable', 'UTG 44 open-limp at an exceptionally passive 100BB home game is a reasonable limited alternative');
+
+  // 7. Sections 1 & 8: Casual Home Game VPIP bands & session diagnostics
+  const mkBucket = (hands, vpip, pfr, pfFolds, pfRecFolds, extra = {}) => ({
+    ...createInitialStatsState().session,
+    handsPlayed: hands, vpipHands: vpip, pfrHands: pfr,
+    preflopHands: hands, preflopFolds: pfFolds, preflopRecommendedFolds: pfRecFolds,
+    totalDecisions: hands, accurateDecisions: hands, ...extra
+  });
+  assert.ok(/restrictive/i.test(summarizeStats(mkBucket(40, 5, 3, 32, 31)).vpipBand)); // 12.5%
+  assert.ok(/conservative/i.test(summarizeStats(mkBucket(40, 7, 5, 29, 29)).vpipBand)); // 17.5%
+  assert.ok(/20–30%/i.test(summarizeStats(mkBucket(40, 10, 6, 26, 26)).vpipBand)); // 25.0%
+  assert.ok(/looser/i.test(summarizeStats(mkBucket(40, 13, 6, 23, 25)).vpipBand)); // 32.5%
+  assert.ok(/increasingly loose/i.test(summarizeStats(mkBucket(40, 16, 5, 19, 25)).vpipBand)); // 40.0%
+
+  // Low VPIP on a tight card run where folds matched recommendations -> appropriate discipline (NOT penalized!)
+  const tightCardRun = summarizeStats(mkBucket(40, 6, 4, 31, 31));
+  assert.ok(tightCardRun.sessionInsights.some((x) => x.key === 'appropriate_discipline_low_vpip'));
+
+  // Strategic overlimping vs missed speculative overlimping & missed value raises
+  const missedOps = summarizeStats(mkBucket(40, 9, 5, 28, 25, { missedSpeculativeOverlimps: 3, missedValueRaises: 2 }));
+  assert.ok(missedOps.sessionInsights.some((x) => x.key === 'missed_speculative_overlimps'));
+  assert.ok(missedOps.sessionInsights.some((x) => x.key === 'missed_value_raises'));
+  assert.ok(/voluntary preflop entries/i.test(missedOps.tagBenchmarks.vpipDefinition));
 });

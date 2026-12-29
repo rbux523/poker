@@ -480,34 +480,42 @@ export function recommendPreflopStrategy(snapshot, { rangeEquity = null } = {}) 
         (hand.isSuitedOneGapper && (!isEarly || hand.lo >= 6)) ||
         (hand.isMarginalSuitedBroadway && !hand.isSolidPlayable && !isEarly));
 
+    // Section 4: Early position still prefers raising or folding first-in (never assuming 5 players behind will all limp!),
+    // while allowing limited speculative open-limp flexibility at exceptionally passive deep-stack tables.
+    const exceptionallyPassiveDeep = isPassiveHomeGame && table.behindPfr <= 0.08 && effBB >= 60;
     const preferLimpOverRaiseFirstIn =
       homeGameSpeculativeLimp &&
       !hand.isSolidPlayable &&
-      ((isEarly && (hand.isSmallPair || hand.isSpeculativeSuitedAce || (hand.isSuitedConnector && hand.lo >= 7))) ||
-        (isMiddle && ((hand.pair && hand.hi <= 5) || hand.isLowSuitedConnector || hand.isSuitedOneGapper || (hand.isSpeculativeSuitedAce && hand.lo <= 7))) ||
+      !isEarly &&
+      ((isMiddle && ((hand.pair && hand.hi <= 5) || hand.isLowSuitedConnector || hand.isSuitedOneGapper || (hand.isSpeculativeSuitedAce && hand.lo <= 7))) ||
         (isLate && ((hand.pair && hand.hi <= 4) || (hand.isLowSuitedConnector && hand.lo <= 6) || (hand.isSuitedOneGapper && hand.lo <= 6))));
 
     if (preferLimpOverRaiseFirstIn) {
       primary = 'call';
-      acceptable = isEarly ? ['fold', 'raise'] : ['raise', 'fold'];
+      acceptable = ['raise', 'fold'];
       principle = 'In loose-passive home games, selectively limp speculative nut-making hands cheaply while saving raises for value';
-      explanation = `In a competitive game, raise-or-fold is standard—but at a casual loose-passive home game where players behind rarely raise (${Math.round(table.behindPfr * 100)}% avg PFR) and calls go multiway anyway, limping ${hand.notation} from ${pos} (~${Math.round(effBB)} BB deep) is an inexpensive way to see a flop and hit a disguised set, straight, or nut flush. Raising for initiative or folding conservatively are also reasonable alternatives; just plan to check-fold cleanly when you miss rather than bluffing calling stations.`;
+      explanation = `In a competitive game, raise-or-fold is standard—but at a casual loose-passive home game where players behind rarely raise (${Math.round(table.behindPfr * 100)}% avg PFR) and calls go multiway anyway, limping ${hand.notation} from ${pos} (~${Math.round(effBB)} BB deep) is an inexpensive way to see a flop and hit a disguised set, straight, or nut flush. Raising for initiative or folding conservatively are also reasonable alternatives; just check-fold cleanly postflop when you miss rather than bluffing calling stations.`;
       sources = ['reddit_home_game_preflop', 'reddit_sc_limp_tables', 'reddit_family_pots', 'limping_pokerstars'];
     } else if (shouldOpen) {
       primary = 'raise';
-      if (homeGameSpeculativeLimp) {
+      if (homeGameSpeculativeLimp && (!isEarly || exceptionallyPassiveDeep)) {
         acceptable = ['call'];
       } else if (isSB && !hand.isStrongValue && table.isLoosePassiveTable) {
         acceptable = ['call']; // SB completing vs passive BB is a reasonable alternative
       }
       principle = hand.isStrongValue || hand.isSolidPlayable
         ? 'Raise strong value hands aggressively to punish wide home-game calling ranges'
-        : homeGameSpeculativeLimp
-          ? 'Raise playable hands for initiative—or selectively limp speculative suited/pair hands in passive home games'
-          : 'Raise or fold first-in rather than open-limping';
-      const limpAltNote = homeGameSpeculativeLimp
-        ? ' Because this is a passive, low-3-bet home game with deep stacks, limping cheaply to see a multiway flop is also a reasonable alternative with this speculative holding.'
-        : '';
+        : isEarly
+          ? 'Prefer raising or folding first-in from early position with five players left to act'
+          : homeGameSpeculativeLimp
+            ? 'Raise playable hands for initiative—or selectively limp speculative suited/pair hands in passive home games'
+            : 'Raise or fold first-in rather than open-limping';
+      const limpAltNote =
+        acceptable.includes('call') && homeGameSpeculativeLimp
+          ? isEarly
+            ? ' At this exceptionally passive, deep-stack table, speculatively limping is a limited alternative—though keep in mind five players still act behind you and you cannot assume everyone will limp.'
+            : ' Because this is a passive, low-3-bet home game with deep stacks, limping cheaply to see a multiway flop is also a reasonable alternative with this speculative holding.'
+          : '';
       explanation = `${hand.notation} is strong enough to open-raise from ${pos} with ${table.behindCount} player${table.behindCount === 1 ? '' : 's'} left to act behind you. Raising builds the pot with stronger cards and takes the betting initiative.${table.lowFoldEquity ? ` Because opponents behind call raises often (~${Math.round(table.avgCallRaise * 100)}%), opening to ~${recommendedSizeBB} BB builds value when you are ahead.` : ''}${limpAltNote}`;
       if (homeGameSpeculativeLimp) {
         sources = ['preflop_6max_upswing', 'reddit_home_game_preflop', 'limping_pokerstars'];
@@ -515,7 +523,7 @@ export function recommendPreflopStrategy(snapshot, { rangeEquity = null } = {}) 
     } else if (borderlineOpen) {
       primary = table.isVeryLooseTable && (isEarly || isMiddle) ? 'fold' : 'raise';
       acceptable = [primary === 'raise' ? 'fold' : 'raise'];
-      if (homeGameSpeculativeLimp && !acceptable.includes('call')) {
+      if (homeGameSpeculativeLimp && (!isEarly || exceptionallyPassiveDeep) && !acceptable.includes('call')) {
         acceptable.push('call');
       }
       closeSpot = true;
@@ -523,14 +531,23 @@ export function recommendPreflopStrategy(snapshot, { rangeEquity = null } = {}) 
       explanation = `${hand.notation} sits right on the boundary of a ${pos} opening range (${table.behindCount} player${table.behindCount === 1 ? '' : 's'} left to act). ${table.isVeryLooseTable ? 'At a very loose table where multiple players call raises, folding avoids dominated multiway spots out of position, while opening is still a reasonable alternative if you navigate postflop carefully.' : 'Opening for value/initiative and folding conservatively are both reasonable here.'}`;
     } else {
       primary = 'fold';
-      if (homeGameSpeculativeLimp) {
+      const earlySpecFlex = isEarly && exceptionallyPassiveDeep && homeGameSpeculativeLimp;
+      if (earlySpecFlex) {
+        if (hand.isSmallPair || hand.isSpeculativeSuitedAce || (hand.isSuitedConnector && hand.lo >= 6)) {
+          acceptable = ['call'];
+        } else {
+          marginalActions = ['call'];
+        }
+      } else if (homeGameSpeculativeLimp && !isEarly) {
         acceptable = ['call'];
       } else if (isSB && hand.isSbCompletable && table.bbPfr <= 0.10) {
         acceptable = ['call'];
       }
-      if (homeGameSpeculativeLimp) {
-        principle = 'Factor in position when deciding whether to fold or speculatively limp low suited connectors early';
-        explanation = `From ${pos} with ${table.behindCount} players left to act behind you, folding ${hand.notation} is the cleanest baseline because you will often play out of position multiway. However, in a relaxed loose-passive home game with deep stacks (~${Math.round(effBB)} BB) and low raise risk behind (${Math.round(table.behindPfr * 100)}% avg PFR), speculatively limping for 1 BB is also a reasonable alternative—just fold cleanly postflop when you miss.`;
+      if (earlySpecFlex || (homeGameSpeculativeLimp && !isEarly)) {
+        principle = isEarly
+          ? 'Prefer raising or folding from early position, allowing only limited speculative limping at exceptionally passive tables'
+          : 'Factor in position when deciding whether to fold or speculatively limp low suited hands';
+        explanation = `From ${pos} with ${table.behindCount} players still left to act behind you, folding ${hand.notation} is the cleanest baseline because you cannot assume everyone behind will limp and you will often play out of position. However, at an exceptionally passive, deep-stack home game (~${Math.round(effBB)} BB, ${Math.round(table.behindPfr * 100)}% avg PFR behind), speculatively limping for 1 BB is a ${acceptable.includes('call') ? 'reasonable alternative' : 'defensible marginal option'}—just fold cleanly postflop when you miss.`;
         sources = ['reddit_home_game_preflop', 'reddit_sc_limp_tables', 'limping_pokerstars'];
       } else if (hand.isOffsuitConnector && isEarly) {
         principle = 'Avoid opening or limping offsuit connectors from early position';
@@ -696,16 +713,37 @@ export function recommendPreflopStrategy(snapshot, { rangeEquity = null } = {}) 
       effBB >= 25 &&
       (isLate || (isMiddle && table.behindPfr <= 0.12));
 
+    const lateSuitedKingQueenOverlimp =
+      isPassiveHomeGame &&
+      isLate &&
+      effBB >= 45 &&
+      ((hand.isSuitedKing && hand.lo >= 7) || (hand.suited && hand.hi === 12 && hand.lo >= 8)); // K7s-K9s, Q8s-Q9s
+
     const otherGoodOverlimp =
       ((hand.isSuitedAce || hand.isSuitedConnector || hand.isSuitedOneGapper || hand.isMarginalSuitedBroadway) &&
         effBB >= 35 &&
         (isLate || (isMiddle && table.behindPfr <= 0.10))) ||
+      lateSuitedKingQueenOverlimp ||
       ((hand.isSuitedAce || hand.isSuitedConnector) && isEarly && isPassiveHomeGame && effBB >= 50);
+
+    // Contextual late-position marginal overlimps (Section 3 & Section 5: Q7s, K6s-K2s, and 98o/T9o/87o on CO/BTN vs multiple passive limpers!)
+    const lateMarginalSuitedKQ =
+      isPassiveHomeGame &&
+      isLate &&
+      effBB >= 45 &&
+      ((hand.suited && hand.hi === 12 && hand.lo === 7) || (hand.isSuitedKing && hand.lo <= 6)); // Q7s, K2s-K6s
+    const lateMarginalOffsuitConn =
+      isPassiveHomeGame &&
+      isLate &&
+      effBB >= 50 &&
+      hand.isOffsuitConnector &&
+      hand.lo >= 7; // 87o, 98o, T9o in late position!
 
     if (valueIso) {
       primary = 'raise';
+      const medPairMultiLimper = (hand.notation === '77' || (hand.notation === '88' && limpers >= 3)) && isPassiveHomeGame && effBB >= 30;
       if (
-        (isLate && hand.notation === '77' && effBB >= 25) ||
+        medPairMultiLimper ||
         (isPassiveHomeGame && !hand.isStrongValue && (hand.isMarginalSuitedBroadway || hand.notation === 'QJs' || hand.notation === 'A9s'))
       ) {
         acceptable = ['call'];
@@ -715,23 +753,36 @@ export function recommendPreflopStrategy(snapshot, { rangeEquity = null } = {}) 
     } else if (smallPairGoodOverlimp || otherGoodOverlimp) {
       primary = 'call';
       acceptable = ['fold'];
-      if (hand.isSuitedAce && isLate && limpers === 2) acceptable.push('raise');
+      if (hand.isSuitedAce && isLate && limpers <= 3) acceptable.push('raise');
       if (hand.isSmallPair && isLate && effBB >= 35) acceptable.push('raise');
       if (hand.isMarginalSuitedBroadway && isLate && limpers <= 2) acceptable.push('raise');
       principle = hand.isSmallPair
         ? 'Overlimp small pocket pairs selectively against passive limpers to set-mine cheaply'
         : 'Speculatively overlimp suited connectors, one-gappers, suited Aces, and suited broadways cheaply in passive home games';
       const scDebate = hand.isLowSuitedConnector || hand.isSuitedOneGapper
-        ? ' In family-pot home games, seeing a cheap flop with deep stacks gives great implied odds—just beware reverse implied odds (low-end straights or non-nut flushes) and be disciplined about folding when you miss.'
-        : ' Small pocket pairs (~11.8% to flop a set) and suited Aces play well multiway because sets and nut flushes extract substantial value from weaker made hands against loose callers.';
+        ? ' In family-pot home games, seeing a cheap flop with deep stacks gives great implied odds—just beware reverse implied odds (low-end straights or non-nut flushes) and check-fold cleanly when you miss.'
+        : hand.isSuitedAce
+          ? ' Suited Aces play well either as an inexpensive overlimp for nut-flush implied odds or as a value/initiative raise in position.'
+          : ' Small pocket pairs (~11.8% to flop a set) and playable suited hands extract substantial value when they connect against loose callers.';
       explanation = `Overlimping with ${hand.notation} from ${pos} after ${limpers} passive limpers is a strong speculative play with ~${Math.round(effBB)} BB effective stacks (${Math.round(effBB)}× the 1 BB limp) and low raise risk behind (${table.behindCount} player${table.behindCount === 1 ? '' : 's'} left to act).${scDebate}`;
-      sources = ['reddit_home_game_preflop', 'reddit_family_pots', 'reddit_sc_limp_tables', 'set_mining_pokernews', 'multi_limpers_upswing'];
+      sources = ['reddit_home_game_preflop', 'reddit_family_pots', 'reddit_home_vpip_1', 'reddit_home_vpip_3', 'set_mining_pokernews', 'multi_limpers_upswing'];
     } else if (isLate && (hand.notation === 'ATo' || hand.notation === 'KJo' || hand.notation === 'QJo') && table.limperAvgVpip >= 0.55) {
       primary = 'call';
       acceptable = ['fold', 'raise'];
       closeSpot = true;
       principle = 'Adjust playable broadways in late position against very wide limpers';
       explanation = `On the ${pos} against ${limpers} very loose limpers (~${Math.round(table.limperAvgVpip * 100)}% VPIP), ${hand.notation} has solid playability in position. Overlimping cheaply, folding conservatively, or raising larger (~${recommendedSizeBB} BB) for value are all defensible depending on how sticky the table is—just avoid falling in love with top pair if heavy multiway action erupts.`;
+    } else if (lateMarginalSuitedKQ || lateMarginalOffsuitConn) {
+      // Section 5: Q7s / 98o on CO/BTN vs multiple passive limpers deep -> Marginal (NOT a significant mistake!)
+      primary = 'fold';
+      marginalActions = ['call'];
+      principle = lateMarginalSuitedKQ
+        ? 'Treat marginal suited Kings/Queens in late position against limpers as contextual—weigh flush potential against weak kickers'
+        : 'Recognize that folding offsuit connectors is generally cleaner, though inexpensive late-position limping is defensible deep';
+      explanation = lateMarginalSuitedKQ
+        ? `On the ${pos} after ${limpers} passive limpers (~${Math.round(effBB)} BB deep), ${hand.notation} has flush potential but faces kicker domination when it flops one pair. Folding is slightly cleaner, while overlimping for 1 BB is a defensible marginal play if you stay disciplined postflop and avoid paying off with weak one-pair hands.`
+        : `On the ${pos} after ${limpers} passive limpers (~${Math.round(effBB)} BB deep), folding ${hand.notation} is generally preferable because offsuit connectors lack two-card flush equity and suffer reverse implied odds multiway. Still, limping cheaply in position for 1 BB is a defensible marginal option rather than a major mistake—just check-fold cleanly when you miss or flop a weak pair.`;
+      sources = ['reddit_home_vpip_2', 'reddit_home_vpip_3', 'multi_limpers_upswing'];
     } else {
       primary = 'fold';
       if (hand.isBorderlineOffsuitBroadway && isLate && table.lowSqueezeRisk) {
@@ -1154,7 +1205,20 @@ function evaluatePreflopDecision(snapshot, rangeEquity) {
       assessment = 'likely_mistake';
       mistakeTags.push('open_limp');
     } else if (chosen === 'call' && rec.primary === 'fold') {
-      assessment = rec.hand.isWeakOffsuitAce || rec.hand.tier === 'trash' ? 'significant_mistake' : 'likely_mistake';
+      // Section 7: Do not grade a 1 BB speculative suited/connected limp in late position or SB as a significant_mistake;
+      // reserve significant_mistake for genuinely poor disconnected trash (72o, J3o, Q4o) or dominated weak offsuit Aces!
+      const cheapSpeculativeLimp =
+        chosenRaw === 'limp' &&
+        (snapshot.toCall || 0) <= bb &&
+        rec.table.isLoosePassiveTable &&
+        ['CO', 'BTN', 'BTN/SB', 'SB'].includes(snapshot.heroPosition) &&
+        !rec.hand.isWeakOffsuitAce &&
+        (rec.hand.suited || rec.hand.isOffsuitConnector || rec.hand.isSmallPair || rec.hand.isBorderlineOffsuitBroadway);
+      assessment = cheapSpeculativeLimp
+        ? 'likely_mistake'
+        : rec.hand.isWeakOffsuitAce || rec.hand.tier === 'trash'
+          ? 'significant_mistake'
+          : 'likely_mistake';
       mistakeTags.push('incorrect_call', 'loose_preflop');
       if (chosenRaw === 'limp') {
         mistakeTags.push(limpers === 0 ? 'open_limp' : 'overlimp_mistake');
