@@ -480,12 +480,26 @@ export function classifyMadeHand(holeCards, board) {
     } else {
       // Check if nut flush (hero holds highest unseen card of that suit)
       const boardFlushRanks = new Set(boardFlushCards.map((c) => c.rank));
+      const boardIsPaired = [...boardRankCounts.values()].some((cnt) => cnt >= 2);
       let highestMissing = 14;
       while (boardFlushRanks.has(highestMissing)) highestMissing--;
       const isNutFlush = heroFlushCards[0].rank === highestMissing;
-      detailedCategory = isNutFlush ? 'Nut Flush' : heroFlushCards[0].rank >= 12 ? 'Strong Flush' : 'Low/Medium Flush';
+      if (isNutFlush && boardIsPaired) {
+        detailedCategory = 'Nut Flush (Paired Board)';
+        boardOnlyNote = 'You hold the nut flush, but the paired board means this is NOT the absolute nuts — full houses and four of a kind beat all flushes.';
+      } else {
+        detailedCategory = isNutFlush ? 'Nut Flush' : heroFlushCards[0].rank >= 12 ? 'Strong Flush' : 'Low/Medium Flush';
+        if (boardIsPaired) {
+          boardOnlyNote = 'The board is paired, so full houses and four of a kind beat all flushes.';
+        }
+      }
       subType = isNutFlush ? 'nut_flush' : 'flush';
-      strengthTier = boardFlushCards.length >= 4 && heroFlushCards[0].rank <= 9 ? 'medium' : 'monster';
+      strengthTier =
+        boardFlushCards.length >= 4 && heroFlushCards[0].rank <= 9
+          ? 'medium'
+          : boardIsPaired
+            ? 'strong'
+            : 'monster';
     }
   } else if (best.category === 4) {
     if (boardPlays) {
@@ -568,9 +582,19 @@ export function classifyMadeHand(holeCards, board) {
         const pairIdx = uniqueBoardRanks.indexOf(heroPairRank);
         const lastIdx = uniqueBoardRanks.length - 1;
         if (pairIdx === 0) {
-          detailedCategory = 'Two Pair (Top Pair + Board Pair)';
-          subType = 'top_pair_board_pair';
-          strengthTier = 'strong';
+          const kicker = h1.rank === heroPairRank ? h2.rank : h1.rank;
+          kickerRank = kicker;
+          const isWeakSharedKicker = kicker <= 8 || (heroPairRank === 14 && kicker <= 9);
+          if (isWeakSharedKicker) {
+            detailedCategory = 'Two Pair (Top Pair Weak Kicker + Board Pair)';
+            subType = 'top_pair_weak_board_pair';
+            strengthTier = 'medium';
+            boardOnlyNote = 'Your two pair combines top pair (weak kicker) with a shared board pair — it is not genuine independent two pair and loses to trips, full houses, or any better kicker.';
+          } else {
+            detailedCategory = 'Two Pair (Top Pair + Board Pair)';
+            subType = 'top_pair_board_pair';
+            strengthTier = 'strong';
+          }
         } else if (pairIdx === 1) {
           detailedCategory = isCounterfeitedTwoPair
             ? 'Counterfeited Two Pair (Second Pair + Board Pair)'
@@ -716,6 +740,7 @@ export function analyzeDraws(holeCards, board) {
       draws: [],
       hasFlushDraw: false,
       hasNutFlushDraw: false,
+      hasSecondNutFlushDraw: false,
       isOneCardFlushDraw: false,
       flushHighCardRank: 0,
       flushDrawQuality: 'none',
@@ -751,6 +776,7 @@ export function analyzeDraws(holeCards, board) {
   // 1. Flush draw detection (distinguishing 2-card flush draws vs 1-card flush draws on monotone boards)
   let flushDrawSuit = null;
   let hasNutFlushDraw = false;
+  let hasSecondNutFlushDraw = false;
   let isOneCardFlushDraw = false;
   let flushHighCardRank = 0;
   let flushDrawQuality = 'none';
@@ -766,8 +792,11 @@ export function analyzeDraws(holeCards, board) {
       let topNeeded = 14;
       while (boardRanksInSuit.has(topNeeded)) topNeeded--;
       hasNutFlushDraw = heroInSuit.some((c) => c.rank === topNeeded);
+      let secondTopNeeded = topNeeded - 1;
+      while (boardRanksInSuit.has(secondTopNeeded)) secondTopNeeded--;
+      hasSecondNutFlushDraw = !hasNutFlushDraw && heroInSuit.some((c) => c.rank === secondTopNeeded);
       if (hasNutFlushDraw) flushDrawQuality = 'nut';
-      else if (isOneCardFlushDraw) flushDrawQuality = flushHighCardRank >= 12 ? 'medium' : 'weak_one_card';
+      else if (isOneCardFlushDraw) flushDrawQuality = hasSecondNutFlushDraw ? 'second_nut_one_card' : flushHighCardRank >= 12 ? 'medium' : 'weak_one_card';
       else flushDrawQuality = flushHighCardRank >= 12 ? 'high' : 'medium';
     } else if (board.length === 3 && totalInSuit.length === 3 && heroInSuit.length >= 1 && currentBest.category < 5) {
       backdoorFlush = true;
@@ -955,6 +984,7 @@ export function analyzeDraws(holeCards, board) {
     draws,
     hasFlushDraw,
     hasNutFlushDraw,
+    hasSecondNutFlushDraw,
     isOneCardFlushDraw,
     flushHighCardRank,
     flushDrawQuality,

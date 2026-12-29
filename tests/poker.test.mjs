@@ -3846,3 +3846,224 @@ test('73-hand session regressions: Hand #59 bottom two pair + equity guard, Hand
   assert.ok(s73.sessionInsights.some((x) => x.key === 'insufficient_aggression'));
   assert.ok(!s73.sessionInsights.some((x) => x.key === 'too_loose_preflop'), 'Must not emit contradictory too_loose_preflop when fold rate is within 3% of recommended and PFR is 5.5%');
 });
+
+test('71-hand session regressions: Hand #8 (KQs flush-turn straight), Hand #25 (ATo flush-river trips), Hand #71 (A7s paired-river nut flush), Hand #45 (KQ monotone redraw), and Hand #26 (A3s turn equity reconciliation)', () => {
+  const opps = TABLE_PRESETS.casual_home.opponents();
+  const makeOpp = (idx, seat, pos, preflopAction = 'limp', stack = 900) => ({
+    seat,
+    name: opps[idx].name,
+    position: pos,
+    profile: opps[idx].profile,
+    preflopAction,
+    stack,
+    currentBet: 0,
+    allIn: false
+  });
+
+  // 1. Hand #8: K♣Q♣ flopped nut straight on A♦ J♠ T♠, turn 9♠ completes flush, Hero has NO spade,
+  // facing substantial bet + 2 callers before calling all-in -> Folding must be considered & explain 0 outs vs flush!
+  const h8TurnActs = [
+    { street: 'turn', seat: 1, name: 'Marcus', type: 'bet', amount: 300, toAmount: 300, potBefore: 350 },
+    { street: 'turn', seat: 2, name: 'Brenda', type: 'call', amount: 300, toAmount: 300, potBefore: 650 },
+    { street: 'turn', seat: 3, name: 'Devon', type: 'call', amount: 300, toAmount: 300, potBefore: 950 }
+  ];
+  const h8AllActs = [
+    { street: 'preflop', seat: 1, type: 'limp', amount: 10 },
+    { street: 'preflop', seat: 2, type: 'limp', amount: 10 },
+    { street: 'preflop', seat: 3, type: 'limp', amount: 10 },
+    { street: 'preflop', seat: 0, type: 'raise', amount: 50, toAmount: 50 },
+    { street: 'preflop', seat: 1, type: 'call', amount: 40, toAmount: 50 },
+    { street: 'preflop', seat: 2, type: 'call', amount: 40, toAmount: 50 },
+    { street: 'preflop', seat: 3, type: 'call', amount: 40, toAmount: 50 },
+    { street: 'flop', seat: 1, type: 'check', amount: 0 },
+    { street: 'flop', seat: 2, type: 'check', amount: 0 },
+    { street: 'flop', seat: 3, type: 'check', amount: 0 },
+    { street: 'flop', seat: 0, type: 'bet', amount: 150, toAmount: 150, potBefore: 200 },
+    ...h8TurnActs
+  ];
+  const h8Fold = evaluateDecision({
+    decisionIndex: 1, street: 'turn', heroSeat: 0, heroPosition: 'BTN',
+    heroCards: parseCards('Kc Qc'), board: parseCards('Ad Js Ts 9s'),
+    pot: 1250, toCall: 300, effectiveToCall: 300, currentBet: 300,
+    heroStack: 300, bigBlind: 10, effectiveStack: 300,
+    potBeforeOriginalBet: 350, originalBetSize: 300, originalBetPctOfPot: 85.7,
+    streetCallersAfterLastAgg: 2, activeOpponentCount: 3, playersInHandCount: 4,
+    opponentsInHand: [makeOpp(0, 1, 'UTG', 'call', 600), makeOpp(1, 2, 'HJ', 'call', 600), makeOpp(2, 3, 'CO', 'call', 600)],
+    playersLeftToAct: [],
+    streetActions: h8TurnActs, allActionsSoFar: h8AllActs, lastAggressor: h8TurnActs[0],
+    legalActions: { canFold: true, canCall: true, canRaise: false },
+    chosenAction: { type: 'fold', amount: 0, toAmount: 0 }
+  });
+  assert.ok(
+    h8Fold.recommendedAction === 'fold' || h8Fold.acceptableActions.includes('fold'),
+    `Hand #8: folding nut straight with no spade on 9♠ flush turn vs bet + 2 callers must be preferred or accepted, got rec=${h8Fold.recommendedAction}, acc=${h8Fold.acceptableActions}`
+  );
+  assert.ok(!h8Fold.acceptableActions.includes('raise'), 'Hand #8: must not recommend raising into flush-completing multiway pressure');
+  assert.ok(/no spade/i.test(h8Fold.explanation) && /cannot improve|zero outs/i.test(h8Fold.explanation), `Hand #8 explanation must note no spade and inability to beat a flush: ${h8Fold.explanation}`);
+
+  // 2a. Hand #25: ATo trip tens on 2♠ 4♦ T♠ T♣ 3♠ (river completed flush, 2 opponents remaining) -> Check preferred over big $6 into $9.25 bet!
+  const h25AllActs = [
+    { street: 'preflop', seat: 1, type: 'limp', amount: 10 },
+    { street: 'preflop', seat: 2, type: 'limp', amount: 10 },
+    { street: 'flop', seat: 1, type: 'bet', amount: 150, toAmount: 150, potBefore: 200 },
+    { street: 'flop', seat: 2, type: 'call', amount: 150, toAmount: 150, potBefore: 350 },
+    { street: 'flop', seat: 0, type: 'call', amount: 150, toAmount: 150, potBefore: 500 },
+    { street: 'turn', seat: 1, type: 'bet', amount: 125, toAmount: 125, potBefore: 650 },
+    { street: 'turn', seat: 2, type: 'call', amount: 125, toAmount: 125, potBefore: 775 },
+    { street: 'turn', seat: 0, type: 'call', amount: 125, toAmount: 125, potBefore: 900 },
+    { street: 'river', seat: 1, type: 'check', amount: 0 },
+    { street: 'river', seat: 2, type: 'check', amount: 0 }
+  ];
+  const h25RivCheck = evaluateDecision({
+    decisionIndex: 2, street: 'river', heroSeat: 0, heroPosition: 'BTN',
+    heroCards: parseCards('Ah Td'), board: parseCards('2s 4d Ts Tc 3s'),
+    pot: 925, toCall: 0, effectiveToCall: 0, currentBet: 0,
+    heroStack: 715, bigBlind: 10, effectiveStack: 715,
+    streetCallersAfterLastAgg: 0, activeOpponentCount: 2, playersInHandCount: 3,
+    opponentsInHand: [makeOpp(0, 1, 'HJ', 'limp', 715), makeOpp(1, 2, 'CO', 'limp', 715)],
+    playersLeftToAct: [],
+    streetActions: h25AllActs.slice(-2), allActionsSoFar: h25AllActs,
+    legalActions: { canFold: false, canCheck: true, canBet: true, canRaise: false },
+    chosenAction: { type: 'check', amount: 0, toAmount: 0 }
+  });
+  assert.equal(h25RivCheck.recommendedAction, 'check', `Hand #25 River: trips on flush-completing river 3-way should prefer Check over $6 into $9.25 bet, got ${h25RivCheck.recommendedAction}`);
+  assert.equal(h25RivCheck.assessment, 'good');
+
+  // 2b. Hand #25 separate decision: facing $1.15 all-in raise into $9.25+ pot -> steep pot odds still justify calling!
+  const h25TinyCall = evaluateDecision({
+    decisionIndex: 3, street: 'river', heroSeat: 0, heroPosition: 'BTN',
+    heroCards: parseCards('Ah Td'), board: parseCards('2s 4d Ts Tc 3s'),
+    pot: 1040, toCall: 115, effectiveToCall: 115, currentBet: 115,
+    heroStack: 600, bigBlind: 10, effectiveStack: 600,
+    potBeforeOriginalBet: 925, originalBetSize: 115, originalBetPctOfPot: 12.4,
+    streetCallersAfterLastAgg: 0, activeOpponentCount: 1, playersInHandCount: 2,
+    opponentsInHand: [{ ...makeOpp(0, 1, 'HJ', 'limp', 0), allIn: true }],
+    playersLeftToAct: [],
+    streetActions: [{ street: 'river', seat: 1, name: 'Marcus', type: 'allin_bet', amount: 115, toAmount: 115, potBefore: 925, isAllIn: true }],
+    allActionsSoFar: h25AllActs, lastAggressor: { street: 'river', seat: 1, type: 'allin_bet', amount: 115, toAmount: 115, isAllIn: true },
+    legalActions: { canFold: true, canCall: true, canRaise: false },
+    chosenAction: { type: 'call', amount: 115, toAmount: 115 }
+  });
+  assert.equal(h25TinyCall.recommendedAction, 'call', `Hand #25 tiny $1.15 all-in call into $9.25 pot should still be justified on pot odds, got ${h25TinyCall.recommendedAction}`);
+
+  // 3a. Hand #71: A7s Nut Flush on paired river 5♣ T♥ 4♣ J♣ J♥ with 4 opponents remaining!
+  const pairedNutFlush = classifyMadeHand(parseCards('Ac 7c'), parseCards('5c Th 4c Jc Jh'));
+  assert.equal(pairedNutFlush.detailedCategory, 'Nut Flush (Paired Board)');
+  assert.equal(pairedNutFlush.subType, 'nut_flush');
+  assert.ok(/NOT the absolute nuts|full houses/i.test(pairedNutFlush.boardOnlyNote));
+
+  const h71RivCheck = evaluateDecision({
+    decisionIndex: 2, street: 'river', heroSeat: 0, heroPosition: 'BTN',
+    heroCards: parseCards('Ac 7c'), board: parseCards('5c Th 4c Jc Jh'),
+    pot: 540, toCall: 0, effectiveToCall: 0, currentBet: 0,
+    heroStack: 850, bigBlind: 10, effectiveStack: 850,
+    streetCallersAfterLastAgg: 0, activeOpponentCount: 4, playersInHandCount: 5,
+    opponentsInHand: [
+      makeOpp(0, 1, 'UTG', 'limp', 850),
+      makeOpp(1, 2, 'HJ', 'limp', 850),
+      makeOpp(2, 3, 'CO', 'limp', 850),
+      makeOpp(3, 4, 'SB', 'limp', 850)
+    ],
+    playersLeftToAct: [],
+    streetActions: [1, 2, 3, 4].map((s) => ({ street: 'river', seat: s, type: 'check', amount: 0 })),
+    allActionsSoFar: [
+      { street: 'turn', seat: 0, type: 'bet', amount: 100, toAmount: 100, potBefore: 140 },
+      { street: 'turn', seat: 1, type: 'call', amount: 100, toAmount: 100, potBefore: 240 },
+      { street: 'turn', seat: 2, type: 'call', amount: 100, toAmount: 100, potBefore: 340 },
+      { street: 'turn', seat: 3, type: 'call', amount: 100, toAmount: 100, potBefore: 440 },
+      { street: 'turn', seat: 4, type: 'call', amount: 100, toAmount: 100, potBefore: 540 }
+    ],
+    legalActions: { canFold: false, canCheck: true, canBet: true, canRaise: false },
+    chosenAction: { type: 'check', amount: 0, toAmount: 0 }
+  }, { rangeEquity: { equity: 0.502, equityPct: 50.2 } });
+  assert.equal(h71RivCheck.recommendedAction, 'check', `Hand #71: Nut Flush on paired 5-way river (50.2% equity) should prefer Check over a large bet, got ${h71RivCheck.recommendedAction}`);
+  assert.ok(h71RivCheck.acceptableActions.includes('bet'), 'Hand #71: smaller thin-value bet should remain a reasonable alternative');
+  assert.ok(/NOT the absolute nuts|full houses/i.test(h71RivCheck.explanation), `Hand #71 must distinguish nut flush from absolute nuts: ${h71RivCheck.explanation}`);
+  assert.ok(!/higher flushes/i.test(h71RivCheck.explanation), 'Hand #71 must NOT claim the Nut Flush loses to "higher flushes"');
+
+  // 3b. Anti-over-conservatism: Nut Flush on UNPAIRED river & Trips on DRY river still confidently value bet!
+  const cleanNutFlush = evaluateDecision({
+    decisionIndex: 2, street: 'river', heroSeat: 0, heroPosition: 'BTN',
+    heroCards: parseCards('Ac 7c'), board: parseCards('5c Th 4c Jc 2d'),
+    pot: 400, toCall: 0, effectiveToCall: 0, currentBet: 0,
+    heroStack: 850, bigBlind: 10, effectiveStack: 850,
+    activeOpponentCount: 2, playersInHandCount: 3,
+    opponentsInHand: [makeOpp(0, 1, 'HJ', 'limp', 850), makeOpp(1, 2, 'CO', 'limp', 850)],
+    playersLeftToAct: [], streetActions: [], allActionsSoFar: [],
+    legalActions: { canFold: false, canCheck: true, canBet: true, canRaise: false },
+    chosenAction: { type: 'bet', amount: 260, toAmount: 260 }
+  });
+  assert.equal(cleanNutFlush.recommendedAction, 'bet', 'Nut Flush on unpaired river must still confidently value bet');
+  assert.equal(cleanNutFlush.assessment, 'good');
+
+  const dryTrips = evaluateDecision({
+    decisionIndex: 2, street: 'river', heroSeat: 0, heroPosition: 'BTN',
+    heroCards: parseCards('Ah Td'), board: parseCards('2c 4d Ts Tc 8h'),
+    pot: 400, toCall: 0, effectiveToCall: 0, currentBet: 0,
+    heroStack: 850, bigBlind: 10, effectiveStack: 850,
+    activeOpponentCount: 2, playersInHandCount: 3,
+    opponentsInHand: [makeOpp(0, 1, 'HJ', 'limp', 850), makeOpp(1, 2, 'CO', 'limp', 850)],
+    playersLeftToAct: [], streetActions: [], allActionsSoFar: [],
+    legalActions: { canFold: false, canCheck: true, canBet: true, canRaise: false },
+    chosenAction: { type: 'bet', amount: 260, toAmount: 260 }
+  });
+  assert.equal(dryTrips.recommendedAction, 'bet', 'Trips on dry unpaired-flush river must still value bet');
+  assert.equal(dryTrips.assessment, 'good');
+
+  // 4. Hand #45: K♠ Q♥ on 5♠ Q♠ T♠ (Top Pair Strong Kicker + K-high 2nd-nut flush draw/blocker) ->
+  // Betting (~40% pot) must be recognized as a Good alternative (reasonable/uncertain), NOT marginal!
+  const h45Draws = analyzeDraws(parseCards('Ks Qh'), parseCards('5s Qs Ts'));
+  assert.equal(h45Draws.hasFlushDraw, true);
+  assert.equal(h45Draws.hasSecondNutFlushDraw, true);
+
+  const h45Bet = evaluateDecision({
+    decisionIndex: 1, street: 'flop', heroSeat: 0, heroPosition: 'CO',
+    heroCards: parseCards('Ks Qh'), board: parseCards('5s Qs Ts'),
+    pot: 150, toCall: 0, effectiveToCall: 0, currentBet: 0,
+    heroStack: 950, bigBlind: 10, effectiveStack: 950,
+    activeOpponentCount: 3, playersInHandCount: 4,
+    opponentsInHand: [makeOpp(0, 1, 'UTG', 'limp', 950), makeOpp(1, 2, 'HJ', 'limp', 950), makeOpp(2, 3, 'BB', 'check', 950)],
+    playersLeftToAct: [], streetActions: [], allActionsSoFar: [],
+    legalActions: { canFold: false, canCheck: true, canBet: true, canRaise: false },
+    chosenAction: { type: 'bet', amount: 60, toAmount: 60 }
+  });
+  assert.ok(
+    ['good', 'reasonable', 'uncertain'].includes(h45Bet.assessment),
+    `Hand #45: betting ~40% pot with K♠Q♥ on 5♠Q♠T♠ (TPSK + K♠ flush redraw/blocker) must be sound (not marginal), got ${h45Bet.assessment}`
+  );
+  assert.ok(/blocker|redraw/i.test(h45Bet.explanation), `Hand #45 should credit the redraw and blocker: ${h45Bet.explanation}`);
+
+  // 5. Hand #26: A3s on 7♣ 7♠ A♦ 4♦ facing passive turn bet with 11.5% equity vs 23.7% required ->
+  // Classified as Top Pair Weak Kicker + Board Pair and prefers Fold (never overrides unfavorable equity)!
+  const h26Made = classifyMadeHand(parseCards('Ac 3c'), parseCards('7c 7s Ad 4d'));
+  assert.equal(h26Made.subType, 'top_pair_weak_board_pair');
+  assert.equal(h26Made.detailedCategory, 'Two Pair (Top Pair Weak Kicker + Board Pair)');
+  assert.equal(h26Made.strengthTier, 'medium');
+
+  const h26TurnActs = [
+    { street: 'turn', seat: 1, name: 'Marcus', type: 'bet', amount: 110, toAmount: 110, potBefore: 245 }
+  ];
+  const h26CallCheck = evaluateDecision({
+    decisionIndex: 1, street: 'turn', heroSeat: 0, heroPosition: 'BTN',
+    heroCards: parseCards('Ac 3c'), board: parseCards('7c 7s Ad 4d'),
+    pot: 355, toCall: 110, effectiveToCall: 110, currentBet: 110,
+    heroStack: 880, bigBlind: 10, effectiveStack: 880,
+    potBeforeOriginalBet: 245, originalBetSize: 110, originalBetPctOfPot: 44.9,
+    streetCallersAfterLastAgg: 0, activeOpponentCount: 1, playersInHandCount: 2,
+    opponentsInHand: [makeOpp(0, 1, 'UTG', 'limp', 880)],
+    playersLeftToAct: [],
+    streetActions: h26TurnActs,
+    allActionsSoFar: [
+      { street: 'preflop', seat: 1, type: 'limp', amount: 10 },
+      { street: 'flop', seat: 1, type: 'bet', amount: 80, toAmount: 80, potBefore: 85 },
+      { street: 'flop', seat: 0, type: 'call', amount: 80, toAmount: 80, potBefore: 165 },
+      ...h26TurnActs
+    ],
+    lastAggressor: h26TurnActs[0],
+    legalActions: { canFold: true, canCall: true, canRaise: true },
+    chosenAction: { type: 'fold', amount: 0, toAmount: 0 }
+  }, { rangeEquity: { equity: 0.115, equityPct: 11.5 } });
+  assert.equal(h26CallCheck.recommendedAction, 'fold', `Hand #26: A3s on 7♣7♠A♦4♦ with 11.5% equity vs 23.7% required must prefer Fold, got ${h26CallCheck.recommendedAction}`);
+  assert.equal(h26CallCheck.assessment, 'good');
+  assert.ok(/not genuine independent two pair|shared board pair/i.test(h26CallCheck.explanation), `Hand #26 should explain shared board pair vs genuine two pair: ${h26CallCheck.explanation}`);
+});
