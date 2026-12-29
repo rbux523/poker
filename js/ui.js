@@ -1088,6 +1088,7 @@ export function renderFinishGameSummary(container, { sessionStats, tableState, b
 
     <div class="principle-callout">
       <strong>Preflop Discipline Takeaway:</strong> ${escapeHtml(s.foldContextNote)}
+      ${s.sessionInsights?.length ? `<br><strong>Session Pattern:</strong> ${escapeHtml(s.sessionInsights[0].label)} — ${escapeHtml(s.sessionInsights[0].detail)}` : ''}
       ${topLeak ? `<br><strong>#1 Focus Area Next Game:</strong> ${escapeHtml(topLeak.label)} (${topLeak.count}×) — ${escapeHtml(topLeak.advice)}` : ''}
     </div>
 
@@ -1138,9 +1139,11 @@ export function buildAiSessionSummary({
     `- Hands Played: ${s.handsPlayed} | Hands Won: ${s.handsWon} (${s.winPct}%)`,
     `- Heuristic Decision Accuracy: ${s.accuracyPct}% unweighted (${s.accurateDecisions}/${s.totalDecisions}) | Impact-Weighted Score: ${s.impactWeightedPct}%${s.bigPotDecisions ? ` | Big-Pot Accuracy: ${s.bigPotAccurate}/${s.bigPotDecisions} (${s.bigPotAccuracyPct}%)` : ''} | Heuristic Process Grade: ${s.decisionGrade} (training rubric estimate, not solver-verified EV)`,
     `- Net Result: ${formatMoney(s.netChips, { signed: true })} (${bbPer100 >= 0 ? '+' : ''}${bbPer100} BB/100) | Ending Stack: ${formatMoney(hero?.stack ?? startingStack)}${hero?.rebuys ? ` (${hero.rebuys} rebuy${hero.rebuys > 1 ? 's' : ''})` : ''}`,
-    `- Playstyle: ${s.playstyleLabel} | VPIP: ${s.vpipPct}% | PFR: ${s.pfrPct}% | Flops Seen: ${s.flopsSeenPct}%`,
+    `- Playstyle: ${s.playstyleLabel} | VPIP: ${s.vpipPct}% | PFR: ${s.pfrPct}% (gap ${s.vpipPfrGap}%) | Flops Seen: ${s.flopsSeenPct}%`,
+    `- Educational TAG Benchmark (long-term 6-max loose-passive home games): VPIP ${s.tagBenchmarks.vpipRange}, PFR ${s.tagBenchmarks.pfrRange} — benchmark only, not a quota (${s.handsPlayed} hands is a small sample)`,
     `- Preflop Fold Rate: ${s.actualPreflopFoldPct}% vs ${s.recommendedPreflopFoldPct}% recommended for the exact hands/positions dealt`,
     `- Contextual Discipline Note: ${s.foldContextNote}`,
+    ...(s.sessionInsights?.length ? [`- Session Diagnostics: ${s.sessionInsights.map((x) => `${x.label} (${x.detail})`).join(' | ')}`] : []),
     `- Showdowns Won: ${s.showdownsWon}/${s.showdownsReached} (${s.showdownWinPct}%) | Longest Win Streak: ${s.longestWinStreak} | Peak Stack: ${formatMoney(s.peakStack ?? startingStack)}`,
     s.biggestPotWon ? `- Biggest Pot Won: ${formatMoney(s.biggestPotWon.amount)} gross (net ${formatMoney(s.biggestPotWon.net ?? 0, { signed: true })}, Hand #${s.biggestPotWon.handNumber}, ${s.biggestPotWon.holeCards}, ${s.biggestPotWon.handLabel})` : '- Biggest Pot Won: None',
     s.biggestPotLost ? `- Biggest Pot Lost: ${formatMoney(-s.biggestPotLost.loss, { signed: true })} (Hand #${s.biggestPotLost.handNumber}, ${s.biggestPotLost.holeCards})` : '- Biggest Pot Lost: None',

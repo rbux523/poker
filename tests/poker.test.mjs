@@ -3099,3 +3099,194 @@ test('Hand #15 regression: K♣Q♣ Top Pair Strong Kicker on Q♦8♠3♦ vs 3 
   assert.equal(riverCapRev.assessment, 'good');
   assert.equal(riverCapRev.sizingFeedback?.label, 'Stack-Capped All-In');
 });
+
+test('TAG session review regressions: river check-fold rate, VPIP/PFR/flops-seen invariants, TAG diagnostics, preflop TAG ranges, and Hands #23, #48 & #63', () => {
+  const opps = TABLE_PRESETS.casual_home.opponents();
+  const makeOpp = (idx, seat, pos, extra = {}) => ({
+    seat,
+    name: opps[idx].name,
+    position: pos,
+    stack: 900,
+    allIn: false,
+    archetype: opps[idx].archetype,
+    profile: { ...opps[idx].profile, vpip: 0.78, pfr: 0.03, limpFreq: 0.70, weakPairCall: 0.80, drawChase: 0.85, bluffFreq: 0.05 },
+    preflopAction: 'limp',
+    preflopBetLevel: 1,
+    ...extra
+  });
+
+  // 1. Section 7: River check-fold MUST count toward river fold rate (not 0%!) + VPIP/PFR/Flops Seen invariants
+  let stats = createInitialStatsState();
+  // Hand A: Hero in BB checks preflop (free BB check -> NOT VPIP, NOT PFR, DOES see flop!), then check-folds on river!
+  stats = recordCompletedHand(stats, {
+    handState: {
+      handNumber: 1,
+      board: parseCards('As Kd 7c 4h 2s'),
+      players: [{ seat: 0, isHuman: true, name: 'You', position: 'BB', totalBet: 10, stack: 990, folded: true, holeCards: parseCards('8c 3d') }],
+      actions: [
+        { street: 'preflop', seat: 0, type: 'bb', amount: 10 },
+        { street: 'preflop', seat: 0, type: 'check', amount: 0 },
+        { street: 'river', seat: 0, type: 'check', amount: 0 },
+        { street: 'river', seat: 0, type: 'fold', amount: 0 }
+      ],
+      showdown: { uncontested: true, payouts: { 0: 0 } }
+    },
+    reviews: [
+      { street: 'preflop', heroPosition: 'BB', pot: 35, toCall: 0, chosenAction: { type: 'check' }, recommendedAction: 'check', assessment: 'good', assessmentMeta: { isAccurate: true }, mistakeTags: [] },
+      { street: 'river', heroPosition: 'BB', pot: 35, toCall: 0, chosenAction: { type: 'check' }, recommendedAction: 'check', assessment: 'good', assessmentMeta: { isAccurate: true }, mistakeTags: [] },
+      { street: 'river', heroPosition: 'BB', pot: 60, toCall: 25, chosenAction: { type: 'fold' }, recommendedAction: 'fold', assessment: 'good', assessmentMeta: { isAccurate: true }, mistakeTags: [] }
+    ],
+    snapshots: [{ bigBlind: 10 }, { bigBlind: 10 }, { bigBlind: 10, effectiveToCall: 25 }]
+  });
+  // Hand B: Hero in SB voluntarily completes ($0.05 limp -> COUNTS as VPIP, NOT PFR!), sees flop, checks river to showdown
+  stats = recordCompletedHand(stats, {
+    handState: {
+      handNumber: 2,
+      board: parseCards('Qc 9d 4s 2h 7c'),
+      players: [{ seat: 0, isHuman: true, name: 'You', position: 'SB', totalBet: 10, stack: 990, folded: false, holeCards: parseCards('Kd Jh') }],
+      actions: [
+        { street: 'preflop', seat: 0, type: 'sb', amount: 5 },
+        { street: 'preflop', seat: 0, type: 'limp', amount: 5 }
+      ],
+      showdown: { uncontested: false, payouts: { 0: 40 } }
+    },
+    reviews: [
+      { street: 'preflop', heroPosition: 'SB', pot: 35, toCall: 5, chosenAction: { type: 'limp', amount: 5 }, recommendedAction: 'call', assessment: 'good', assessmentMeta: { isAccurate: true }, mistakeTags: [] },
+      { street: 'river', heroPosition: 'SB', pot: 40, toCall: 0, chosenAction: { type: 'check' }, recommendedAction: 'check', assessment: 'good', assessmentMeta: { isAccurate: true }, mistakeTags: [] }
+    ],
+    snapshots: [{ bigBlind: 10 }, { bigBlind: 10 }]
+  });
+  // Hand C: Hero raises AND 4-bets preflop (2 raise actions in 1 hand -> counts as 1 PFR hand, NOT 2!)
+  stats = recordCompletedHand(stats, {
+    handState: {
+      handNumber: 3,
+      board: [],
+      players: [{ seat: 0, isHuman: true, name: 'You', position: 'BTN', totalBet: 120, stack: 1080, folded: false, holeCards: parseCards('As Ah') }],
+      actions: [
+        { street: 'preflop', seat: 0, type: 'raise', amount: 30 },
+        { street: 'preflop', seat: 0, type: 'reraise', amount: 90 }
+      ],
+      showdown: { uncontested: true, payouts: { 0: 200 } }
+    },
+    reviews: [
+      { street: 'preflop', heroPosition: 'BTN', pot: 15, toCall: 10, chosenAction: { type: 'raise', amount: 30 }, recommendedAction: 'raise', assessment: 'good', assessmentMeta: { isAccurate: true }, mistakeTags: [] }
+    ],
+    snapshots: [{ bigBlind: 10 }]
+  });
+
+  const sum = summarizeStats(stats.session);
+  assert.equal(sum.streetFoldPct.river, 50, `River check-fold in 1 of 2 river hands must report 50% (not 0%!), got ${sum.streetFoldPct.river}%`);
+  assert.equal(stats.session.vpipHands, 2, 'BB free check must NOT count as VPIP; SB completion + BTN raise = 2 VPIP hands');
+  assert.equal(stats.session.pfrHands, 1, 'Multiple preflop raises in one hand must count as 1 PFR hand');
+  assert.equal(stats.session.flopsSeen, 2, 'Flops seen (Hands A & B) must be tracked independently from VPIP');
+
+  // 2. Sections 1 & 6: Low VPIP (15.9%) + low PFR (7.9%) over 63 hands identifies insufficient aggression (NOT "fold more!")
+  const mockTightPassive = createInitialStatsState().session;
+  mockTightPassive.handsPlayed = 63;
+  mockTightPassive.vpipHands = 10; // 15.9%
+  mockTightPassive.pfrHands = 5; // 7.9%
+  mockTightPassive.preflopHands = 63;
+  mockTightPassive.preflopFolds = 44; // 69.8%
+  mockTightPassive.preflopRecommendedFolds = 43; // 68.3%
+  mockTightPassive.totalDecisions = 91;
+  mockTightPassive.accurateDecisions = 85;
+  const tpSum = summarizeStats(mockTightPassive);
+  assert.ok(tpSum.sessionInsights.some((x) => x.key === 'insufficient_aggression'), 'Low VPIP + low PFR must diagnose insufficient preflop aggression');
+  assert.ok(/small sample/i.test(tpSum.foldContextNote), '63-hand session must include small-sample caveat');
+  assert.equal(tpSum.tagBenchmarks.vpipRange, '18–25%');
+  assert.equal(tpSum.tagBenchmarks.pfrRange, '13–20%');
+
+  // 3. Sections 2 & 3: Preflop TAG ranges against 78% VPIP loose-passive limpers
+  // ATo & KJo in HJ vs ultra-loose limper -> Raise preferred (Fold still accepted)
+  for (const cards of ['Ad Tc', 'Kd Jc']) {
+    const rev = evaluateDecision({
+      decisionIndex: 0, street: 'preflop', heroPosition: 'HJ', heroCards: parseCards(cards), board: [],
+      pot: 25, toCall: 10, currentBet: 10, heroStack: 1000, bigBlind: 10, smallBlind: 5, effectiveStack: 1000,
+      limpersBefore: 1, raisesBefore: 0,
+      opponentsInHand: [makeOpp(0, 1, 'UTG'), makeOpp(1, 2, 'CO'), makeOpp(2, 3, 'BTN'), makeOpp(3, 4, 'SB'), makeOpp(4, 5, 'BB')],
+      playersLeftToAct: [makeOpp(1, 2, 'CO'), makeOpp(2, 3, 'BTN'), makeOpp(3, 4, 'SB'), makeOpp(4, 5, 'BB')],
+      streetActions: [{ street: 'preflop', seat: 1, type: 'limp', amount: 10, toAmount: 10 }],
+      legalActions: { canFold: true, canCall: true, canRaise: true },
+      chosenAction: { type: 'raise', amount: 45, toAmount: 45 }
+    });
+    assert.equal(rev.recommendedAction, 'raise', `${cards} in HJ vs 78% VPIP UTG limper should prefer Raise`);
+    assert.equal(rev.assessment, 'good');
+  }
+  // QJs & KTs in HJ vs 2 loose limpers -> Raise preferred (not auto-folded!)
+  const qjsMulti = evaluateDecision({
+    decisionIndex: 0, street: 'preflop', heroPosition: 'HJ', heroCards: parseCards('Qs Js'), board: [],
+    pot: 35, toCall: 10, currentBet: 10, heroStack: 1000, bigBlind: 10, smallBlind: 5, effectiveStack: 1000,
+    limpersBefore: 2, raisesBefore: 0,
+    opponentsInHand: [makeOpp(0, 1, 'UTG'), makeOpp(1, 2, 'LJ'), makeOpp(2, 3, 'CO'), makeOpp(3, 4, 'BTN'), makeOpp(4, 5, 'BB')],
+    playersLeftToAct: [makeOpp(2, 3, 'CO'), makeOpp(3, 4, 'BTN'), makeOpp(4, 5, 'BB')],
+    streetActions: [
+      { street: 'preflop', seat: 1, type: 'limp', amount: 10, toAmount: 10 },
+      { street: 'preflop', seat: 2, type: 'limp', amount: 10, toAmount: 10 }
+    ],
+    legalActions: { canFold: true, canCall: true, canRaise: true },
+    chosenAction: { type: 'raise', amount: 50, toAmount: 50 }
+  });
+  assert.equal(qjsMulti.recommendedAction, 'raise', 'QJs in HJ vs 2 loose limpers should value-raise rather than fold');
+
+  // 4. Hand #63: KJo on K-2-9-3 turn after flop checked through -> betting 50% pot is Good / Preferred!
+  const h63Rev = evaluateDecision({
+    decisionIndex: 2, street: 'turn', heroSeat: 0, heroPosition: 'CO',
+    heroCards: parseCards('Ks Jd'), board: parseCards('Kh 2c 9s 3d'),
+    pot: 100, toCall: 0, effectiveToCall: 0, currentBet: 0, heroStack: 950, bigBlind: 10, effectiveStack: 950,
+    activeOpponentCount: 3, playersInHandCount: 4,
+    opponentsInHand: [makeOpp(0, 1, 'UTG'), makeOpp(1, 2, 'BTN'), makeOpp(2, 3, 'BB')],
+    playersLeftToAct: [makeOpp(1, 2, 'BTN')],
+    streetActions: [],
+    allActionsSoFar: [
+      { street: 'flop', seat: 3, type: 'check', amount: 0, potBefore: 100 },
+      { street: 'flop', seat: 1, type: 'check', amount: 0, potBefore: 100 },
+      { street: 'flop', seat: 0, type: 'check', amount: 0, potBefore: 100 },
+      { street: 'flop', seat: 2, type: 'check', amount: 0, potBefore: 100 }
+    ],
+    lastAggressor: null,
+    legalActions: { canCheck: true, canBet: true },
+    chosenAction: { type: 'bet', amount: 50, toAmount: 50 }
+  });
+  assert.equal(h63Rev.recommendedAction, 'bet', 'Hand #63: KJo on K-2-9-3 turn after flop checked through should prefer betting for value');
+  assert.equal(h63Rev.assessment, 'good');
+
+  // 5. Hand #23: T5o King-high straight on J♥ K♥ Q♠ 8♥ 9♦ facing passive river bet -> Call preferred (NEVER Raise!)
+  const h23RiverAct = [{ street: 'river', seat: 1, name: 'Marcus', type: 'bet', amount: 150, toAmount: 150, potBefore: 300 }];
+  const h23Rev = evaluateDecision({
+    decisionIndex: 2, street: 'river', heroSeat: 0, heroPosition: 'BTN',
+    heroCards: parseCards('Tc 5d'), board: parseCards('Jh Kh Qs 8h 9d'),
+    pot: 450, toCall: 150, effectiveToCall: 150, currentBet: 150, heroStack: 800, bigBlind: 10, effectiveStack: 800,
+    potBeforeOriginalBet: 300, originalBetSize: 150, originalBetPctOfPot: 50,
+    streetCallersAfterLastAgg: 0, activeOpponentCount: 2, playersInHandCount: 3,
+    opponentsInHand: [makeOpp(0, 1, 'UTG'), makeOpp(1, 2, 'BB')],
+    playersLeftToAct: [],
+    streetActions: h23RiverAct, allActionsSoFar: h23RiverAct, lastAggressor: h23RiverAct[0],
+    legalActions: { canFold: true, canCall: true, canRaise: true },
+    chosenAction: { type: 'call', amount: 150, toAmount: 150 }
+  });
+  assert.equal(h23Rev.recommendedAction, 'call', 'Hand #23: King-high straight on J-K-Q-8-9 with 3 hearts facing passive river bet must prefer Call, not Raise');
+  assert.equal(h23Rev.assessment, 'good');
+  assert.ok(!h23Rev.acceptableActions.includes('raise'), 'Raising a non-nut straight on a 3-flush river into a passive bettor must not be recommended');
+  assert.ok(/higher straight|flush/i.test(h23Rev.explanation));
+
+  // 6. Hand #48: TT (one spade) on J♠ 5♠ 2♦ 4♠ facing substantial turn bet + caller -> Fold preferred, calling is a MISTAKE (not marginal!)
+  const h48TurnActs = [
+    { street: 'turn', seat: 1, name: 'Marcus', type: 'bet', amount: 180, toAmount: 180, potBefore: 260 },
+    { street: 'turn', seat: 2, name: 'Devon', type: 'call', amount: 180, toAmount: 180, potBefore: 440 }
+  ];
+  const h48CallRev = evaluateDecision({
+    decisionIndex: 2, street: 'turn', heroSeat: 0, heroPosition: 'CO',
+    heroCards: parseCards('Ts Tc'), board: parseCards('Js 5s 2d 4s'),
+    pot: 620, toCall: 180, effectiveToCall: 180, currentBet: 180, heroStack: 750, bigBlind: 10, effectiveStack: 750,
+    potBeforeOriginalBet: 260, originalBetSize: 180, originalBetPctOfPot: 69.2,
+    streetCallersAfterLastAgg: 1, activeOpponentCount: 2, playersInHandCount: 3,
+    opponentsInHand: [makeOpp(0, 1, 'UTG'), makeOpp(1, 2, 'HJ')],
+    playersLeftToAct: [],
+    streetActions: h48TurnActs, allActionsSoFar: h48TurnActs, lastAggressor: h48TurnActs[0],
+    legalActions: { canFold: true, canCall: true, canRaise: true },
+    chosenAction: { type: 'call', amount: 180, toAmount: 180 }
+  });
+  assert.equal(h48CallRev.recommendedAction, 'fold', 'Hand #48: TT w/ one spade on J♠5♠2♦4♠ facing substantial turn bet + caller must prefer Fold');
+  assert.ok(['likely_mistake', 'significant_mistake'].includes(h48CallRev.assessment), `Calling Hand #48 turn bet + caller should be a mistake (not marginal), got ${h48CallRev.assessment}`);
+  assert.ok(/vulnerable|non-nut|higher/i.test(h48CallRev.explanation));
+});
