@@ -108,6 +108,7 @@ export function startNewHand(table, { rng = null, autoTopUp = true, forcedDeck =
     return {
       ...p,
       stack,
+      handStartStack: stack,
       rebuys,
       holeCards: [],
       folded: stack <= 0,
@@ -325,12 +326,18 @@ export function captureDecisionSnapshot(state, seat, chosenAction) {
 
   const activePlayers = state.players.filter((p) => !p.sittingOut && !p.folded);
   const activeOpponents = activePlayers.filter((p) => p.seat !== seat);
+  const callableOpponents = activeOpponents.filter((o) => !o.allIn);
+  const maxCallableOpponentRemaining = callableOpponents.length > 0
+    ? Math.max(...callableOpponents.map((o) => o.stack + o.currentBet))
+    : 0;
   const maxOpponentTotalRemaining = activeOpponents.length > 0
     ? Math.max(...activeOpponents.map((o) => o.stack + o.currentBet))
     : hero.stack + hero.currentBet;
-  const effectiveStack = activeOpponents.length > 0
-    ? Math.min(hero.stack + hero.currentBet, maxOpponentTotalRemaining)
-    : hero.stack + hero.currentBet;
+  const effectiveStack = callableOpponents.length > 0
+    ? Math.min(hero.stack + hero.currentBet, maxCallableOpponentRemaining)
+    : activeOpponents.length > 0
+      ? Math.min(hero.stack + hero.currentBet, maxOpponentTotalRemaining)
+      : hero.stack + hero.currentBet;
 
   // Effective contestable wager when Hero bets/raises/shoves (never count uncallable excess above max opponent stack!)
   const isHeroAggChoice = ['bet', 'raise', 'reraise', 'allin_bet', 'allin_raise'].includes(chosenAction?.type);
@@ -416,12 +423,19 @@ export function captureDecisionSnapshot(state, seat, chosenAction) {
         .filter((a) => a.type === 'call').length
     : 0;
 
+  // Current main/side pots before Hero's action (also useful when checking/betting with an all-in opponent)
+  const currentPots = calculateSidePots(state.players).map((pt) => ({
+    name: pt.name,
+    amount: pt.amount,
+    eligibleSeats: pt.eligibleSeats.slice()
+  }));
+
   // Effective call & exact side-pot-aware eligible pot calculation when facing a bet/all-in
   const effectiveToCall = Math.min(legal.toCall, hero.stack);
-  let heroEligiblePots = [];
+  let heroEligiblePots = currentPots.filter((pt) => pt.eligibleSeats.includes(seat));
   let eligibleFinalPot = state.pot + effectiveToCall;
   let eligibleCurrentPot = state.pot;
-  let hasSidePots = false;
+  let hasSidePots = currentPots.length > 1;
   if (effectiveToCall > 0) {
     const hypPlayers = state.players.map((pl) => ({
       seat: pl.seat,
@@ -472,6 +486,7 @@ export function captureDecisionSnapshot(state, seat, chosenAction) {
     effectiveToCall,
     eligibleCurrentPot,
     eligibleFinalPot,
+    currentPots,
     heroEligiblePots,
     hasSidePots,
     facingAllIn,
@@ -484,6 +499,7 @@ export function captureDecisionSnapshot(state, seat, chosenAction) {
     smallBlind: state.smallBlind,
     effectiveStack,
     maxOpponentTotalRemaining,
+    maxCallableOpponentRemaining,
     nominalWagerAmount,
     nominalWagerTo,
     effectiveWagerAmount,

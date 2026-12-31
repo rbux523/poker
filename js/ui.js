@@ -882,10 +882,20 @@ export function buildAiHandSummary(state, {
   );
   lines.push('');
 
-  // Table & Player Profiles
+  // Table & Player Profiles (show start-of-hand stacks cleanly so post-showdown payouts never contradict all-in logs!)
+  const getHandStartStack = (p) => {
+    if (p.handStartStack !== undefined) return p.handStartStack;
+    const payout = isFinished ? (state.showdown?.payouts?.[p.seat] || 0) : 0;
+    return Math.max(0, (p.stack || 0) + (p.totalBet || 0) - payout);
+  };
+  const heroStartStack = getHandStartStack(hero);
   lines.push(`## Hand #${state.handNumber} Setup`);
-  lines.push(`- Blinds: ${formatMoney(state.smallBlind)} / ${formatMoney(state.bigBlind)} | Street: ${state.street.toUpperCase()} | Current Pot: ${formatMoney(state.pot)}`);
-  lines.push(`- Your seat: **You (${hero.position})** | Hole cards: **${formatCards(hero.holeCards)}** | Current stack: ${formatMoney(hero.stack)}`);
+  lines.push(`- Blinds: ${formatMoney(state.smallBlind)} / ${formatMoney(state.bigBlind)} | Street: ${state.street.toUpperCase()} | ${isFinished ? 'Final' : 'Current'} Pot: ${formatMoney(state.pot)}`);
+  lines.push(
+    isFinished
+      ? `- Your seat: **You (${hero.position})** | Hole cards: **${formatCards(hero.holeCards)}** | Start stack: ${formatMoney(heroStartStack)} | End stack: ${formatMoney(hero.stack)}`
+      : `- Your seat: **You (${hero.position})** | Hole cards: **${formatCards(hero.holeCards)}** | Current stack: ${formatMoney(hero.stack)} (Start: ${formatMoney(heroStartStack)})`
+  );
   lines.push('- Opponents:');
   for (const p of state.players) {
     if (p.isHuman) continue;
@@ -893,7 +903,11 @@ export function buildAiHandSummary(state, {
     const statsStr = pr.vpip !== undefined
       ? `VPIP ${Math.round(pr.vpip * 100)}%, PFR ${Math.round(pr.pfr * 100)}%, Limp ${Math.round(pr.limpFreq * 100)}%, Weak-pair call ${Math.round(pr.weakPairCall * 100)}%, Draw chase ${Math.round(pr.drawChase * 100)}%`
       : p.archetype;
-    lines.push(`  - ${p.name} (${p.position}, ${p.archetype} — ${statsStr}) | Stack: ${formatMoney(p.stack)}`);
+    const oppStartStack = getHandStartStack(p);
+    const stackLabel = isFinished
+      ? `Start stack: ${formatMoney(oppStartStack)} | End stack: ${formatMoney(p.stack)}`
+      : `Stack: ${formatMoney(p.stack)}${p.allIn ? ' (All-In)' : ''} (Start: ${formatMoney(oppStartStack)})`;
+    lines.push(`  - ${p.name} (${p.position}, ${p.archetype} — ${statsStr}) | ${stackLabel}`);
   }
   lines.push('');
 

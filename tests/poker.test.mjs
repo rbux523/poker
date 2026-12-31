@@ -4067,3 +4067,200 @@ test('71-hand session regressions: Hand #8 (KQs flush-turn straight), Hand #25 (
   assert.equal(h26CallCheck.assessment, 'good');
   assert.ok(/not genuine independent two pair|shared board pair/i.test(h26CallCheck.explanation), `Hand #26 should explain shared board pair vs genuine two pair: ${h26CallCheck.explanation}`);
 });
+
+test('Combo-draw calling (Hand #59 ATs), river top-pair side-pot discipline (Hand #99 KQo), and all-in/effective-stack accounting accuracy', () => {
+  const opps = TABLE_PRESETS.casual_home.opponents();
+  const makeOpp = (idx, seat, pos, preflopAction = 'limp', stack = 900, allIn = false) => ({
+    seat,
+    name: opps[idx].name,
+    position: pos,
+    profile: opps[idx].profile,
+    preflopAction,
+    stack,
+    currentBet: 0,
+    allIn
+  });
+
+  // 1a. Hand #59: A♣ T♣ on A♦ 3♣ 9♦ J♣ (Top Pair Strong Kicker + 2-card Nut Flush Draw)
+  // Facing $0.85 bet into $1.50 prior pot (pot now $4.05 after 2 callers), 0 players behind (closing action).
+  // Required equity: 85 / (405 + 85) = 17.3%; flush hit = 19.6% (clean 17.4%), range equity ~38.8% -> MUST prefer Call!
+  const h59TurnActs = [
+    { street: 'turn', seat: 1, name: 'Marcus', type: 'bet', amount: 85, toAmount: 85, potBefore: 150 },
+    { street: 'turn', seat: 2, name: 'Brenda', type: 'call', amount: 85, toAmount: 85, potBefore: 235 },
+    { street: 'turn', seat: 3, name: 'Devon', type: 'call', amount: 85, toAmount: 85, potBefore: 320 }
+  ];
+  const h59Call = evaluateDecision({
+    decisionIndex: 2, street: 'turn', heroSeat: 0, heroPosition: 'BTN',
+    heroCards: parseCards('Ac Tc'), board: parseCards('Ad 3c 9d Jc'),
+    pot: 405, toCall: 85, effectiveToCall: 85, currentBet: 85,
+    heroStack: 865, bigBlind: 10, effectiveStack: 865,
+    potBeforeOriginalBet: 150, originalBetSize: 85, originalBetPctOfPot: 56.7,
+    streetCallersAfterLastAgg: 2, activeOpponentCount: 3, playersInHandCount: 4,
+    opponentsInHand: [
+      makeOpp(0, 1, 'UTG', 'limp', 800),
+      makeOpp(1, 2, 'HJ', 'limp', 800),
+      makeOpp(2, 3, 'CO', 'limp', 800)
+    ],
+    playersLeftToAct: [],
+    closesAction: true,
+    streetActions: h59TurnActs,
+    allActionsSoFar: [
+      { street: 'preflop', seat: 1, type: 'limp', amount: 10 },
+      { street: 'preflop', seat: 2, type: 'limp', amount: 10 },
+      { street: 'preflop', seat: 3, type: 'limp', amount: 10 },
+      { street: 'preflop', seat: 0, type: 'raise', amount: 35, toAmount: 35 },
+      ...h59TurnActs
+    ],
+    lastAggressor: h59TurnActs[0],
+    legalActions: { canFold: true, canCall: true, canRaise: true },
+    chosenAction: { type: 'call', amount: 85, toAmount: 85 }
+  }, { rangeEquity: { equity: 0.388, equityPct: 38.8 } });
+  assert.equal(h59Call.recommendedAction, 'call', `Hand #59 ATs (top pair + nut flush draw, 17.3% needed, 38.8% eq) must prefer Call, got ${h59Call.recommendedAction}`);
+  assert.equal(h59Call.assessment, 'good', `Hand #59 calling should be Preferred ('good'), got ${h59Call.assessment}`);
+  assert.ok(/close the action/i.test(h59Call.explanation), `Hand #59 explanation should note closing the action: ${h59Call.explanation}`);
+
+  // 1b. Similar strong combo draw (9♠ 8♠ on 9♦ 7♠ 6♣ 2♠: Top Pair + OESD + 2-card Flush Draw vs bet + 2 callers) -> prefers Call!
+  const comboDrawCall = evaluateDecision({
+    decisionIndex: 1, street: 'turn', heroSeat: 0, heroPosition: 'BTN',
+    heroCards: parseCards('9s 8s'), board: parseCards('9d 7s 6c 2s'),
+    pot: 360, toCall: 80, effectiveToCall: 80, currentBet: 80,
+    heroStack: 850, bigBlind: 10, effectiveStack: 850,
+    potBeforeOriginalBet: 120, originalBetSize: 80, originalBetPctOfPot: 66.7,
+    streetCallersAfterLastAgg: 2, activeOpponentCount: 3, playersInHandCount: 4,
+    opponentsInHand: [
+      makeOpp(0, 1, 'UTG', 'limp', 800),
+      makeOpp(1, 2, 'HJ', 'limp', 800),
+      makeOpp(2, 3, 'CO', 'limp', 800)
+    ],
+    playersLeftToAct: [],
+    closesAction: true,
+    streetActions: [
+      { street: 'turn', seat: 1, type: 'bet', amount: 80, toAmount: 80, potBefore: 120 },
+      { street: 'turn', seat: 2, type: 'call', amount: 80, toAmount: 80, potBefore: 200 },
+      { street: 'turn', seat: 3, type: 'call', amount: 80, toAmount: 80, potBefore: 280 }
+    ],
+    allActionsSoFar: [],
+    lastAggressor: { street: 'turn', seat: 1, type: 'bet', amount: 80, toAmount: 80, potBefore: 120 },
+    legalActions: { canFold: true, canCall: true, canRaise: true },
+    chosenAction: { type: 'call', amount: 80, toAmount: 80 }
+  });
+  assert.equal(comboDrawCall.recommendedAction, 'call', `Top pair + OESD + 2-card flush draw facing reasonable price must prefer Call, got ${comboDrawCall.recommendedAction}`);
+  assert.equal(comboDrawCall.assessment, 'good');
+
+  // 2a. Hand #99: K♠ Q♣ on Q♠ T♦ 3♣ 5♠ J♥ river, $15.90 pot, 1 opponent already all-in, 1 active opponent behind with $7.30, Hero has $67.70!
+  const h99AllActs = [
+    { street: 'preflop', seat: 1, type: 'limp', amount: 10 },
+    { street: 'preflop', seat: 2, type: 'limp', amount: 10 },
+    { street: 'preflop', seat: 0, type: 'raise', amount: 40, toAmount: 40 },
+    { street: 'preflop', seat: 1, type: 'call', amount: 30, toAmount: 40 },
+    { street: 'preflop', seat: 2, type: 'call', amount: 30, toAmount: 40 },
+    { street: 'flop', seat: 0, type: 'bet', amount: 150, toAmount: 150, potBefore: 125 },
+    { street: 'flop', seat: 1, type: 'call', amount: 150, toAmount: 150, potBefore: 275 },
+    { street: 'flop', seat: 2, type: 'call', amount: 150, toAmount: 150, potBefore: 425 },
+    { street: 'turn', seat: 1, type: 'allin_bet', amount: 340, toAmount: 340, potBefore: 575, isAllIn: true },
+    { street: 'turn', seat: 0, type: 'call', amount: 340, toAmount: 340, potBefore: 915 },
+    { street: 'turn', seat: 2, type: 'call', amount: 340, toAmount: 340, potBefore: 1255 }
+  ];
+  const h99Check = evaluateDecision({
+    decisionIndex: 3, street: 'river', heroSeat: 0, heroPosition: 'CO',
+    heroCards: parseCards('Ks Qc'), board: parseCards('Qs Td 3c 5s Jh'),
+    pot: 1590, toCall: 0, effectiveToCall: 0, currentBet: 0,
+    heroStack: 6770, bigBlind: 10, effectiveStack: 730,
+    maxOpponentTotalRemaining: 730, maxCallableOpponentRemaining: 730,
+    opponentsAllInCount: 1, opponentsAbleToActCount: 1,
+    activeOpponentCount: 2, playersInHandCount: 3,
+    opponentsInHand: [
+      makeOpp(0, 1, 'HJ', 'call', 0, true),   // already all-in!
+      makeOpp(1, 2, 'BTN', 'call', 730, false) // active opponent behind with $7.30
+    ],
+    playersLeftToAct: [makeOpp(1, 2, 'BTN', 'call', 730, false)],
+    streetActions: [],
+    allActionsSoFar: h99AllActs,
+    legalActions: { canFold: false, canCheck: true, canBet: true, canRaise: false },
+    chosenAction: { type: 'check', amount: 0, toAmount: 0 }
+  });
+  assert.equal(h99Check.recommendedAction, 'check', `Hand #99: KQo top pair on Q-T-3-5-J river with 1 all-in + 1 active opp should prefer Check (not shove $7.30), got ${h99Check.recommendedAction}`);
+  assert.equal(h99Check.assessment, 'good');
+  assert.ok(/main pot/i.test(h99Check.explanation) && /side pot/i.test(h99Check.explanation), `Hand #99 should distinguish main pot vs side pot: ${h99Check.explanation}`);
+  assert.ok(!/your remaining \$7\.30/i.test(h99Check.explanation), `Must NEVER describe opponent's $7.30 effective stack as Hero's remaining stack: ${h99Check.explanation}`);
+
+  // 2b. Effective stack wording check: when Hero ($67.70) has the nuts (AK straight on Q-T-3-5-J) and opponent has $7.30,
+  // coach recommends betting $7.30 effective (putting opponent all-in) — NEVER "your remaining $7.30" or "All-In ($7.30)"!
+  const h99Nuts = evaluateDecision({
+    decisionIndex: 3, street: 'river', heroSeat: 0, heroPosition: 'CO',
+    heroCards: parseCards('Ad Kh'), board: parseCards('Qs Td 3c 5s Jh'),
+    pot: 1590, toCall: 0, effectiveToCall: 0, currentBet: 0,
+    heroStack: 6770, bigBlind: 10, effectiveStack: 730,
+    maxOpponentTotalRemaining: 730, maxCallableOpponentRemaining: 730,
+    opponentsAllInCount: 1, opponentsAbleToActCount: 1,
+    activeOpponentCount: 2, playersInHandCount: 3,
+    opponentsInHand: [
+      makeOpp(0, 1, 'HJ', 'call', 0, true),
+      makeOpp(1, 2, 'BTN', 'call', 730, false)
+    ],
+    playersLeftToAct: [makeOpp(1, 2, 'BTN', 'call', 730, false)],
+    streetActions: [],
+    allActionsSoFar: h99AllActs,
+    legalActions: { canFold: false, canCheck: true, canBet: true, canRaise: false },
+    chosenAction: { type: 'bet', amount: 730, toAmount: 730 }
+  });
+  assert.equal(h99Nuts.recommendedAction, 'bet');
+  assert.ok(!/your remaining \$7\.30/i.test(h99Nuts.explanation), `Covering hero ($67.70 vs $7.30) must NEVER say "your remaining $7.30": ${h99Nuts.explanation}`);
+  assert.ok(!/^All-In \(\$7\.30\)$/.test(h99Nuts.recommendedLabel), `Covering hero label must clarify opp all-in, got ${h99Nuts.recommendedLabel}`);
+
+  // 3a. River all-in facing pressure: NEVER say "future betting obligations" on river AND NEVER double-count the current all-in bettor as "already all-in"!
+  const rivAllInAct = { street: 'river', seat: 2, name: 'Brenda', type: 'allin_bet', amount: 730, toAmount: 730, potBefore: 1590, isAllIn: true };
+  const h99FacingRivAllIn = evaluateDecision({
+    decisionIndex: 4, street: 'river', heroSeat: 0, heroPosition: 'CO',
+    heroCards: parseCards('Ks Qc'), board: parseCards('Qs Td 3c 5s Js'),
+    pot: 2320, toCall: 730, effectiveToCall: 730, currentBet: 730,
+    heroStack: 6770, bigBlind: 10, effectiveStack: 730,
+    potBeforeOriginalBet: 1590, originalBetSize: 730, originalBetPctOfPot: 45.9,
+    opponentsAllInCount: 2, opponentsAbleToActCount: 0,
+    activeOpponentCount: 2, playersInHandCount: 3,
+    facingAllIn: true, closesAction: true, allInClosesHand: true,
+    hasSidePots: true,
+    heroEligiblePots: [
+      { name: 'Main Pot', amount: 1590, eligibleSeats: [0, 1, 2] },
+      { name: 'Side Pot 1', amount: 1460, eligibleSeats: [0, 2] }
+    ],
+    opponentsInHand: [
+      makeOpp(0, 1, 'HJ', 'call', 0, true), // prior all-in
+      makeOpp(1, 2, 'BTN', 'call', 0, true) // current river all-in bettor!
+    ],
+    playersLeftToAct: [],
+    streetActions: [rivAllInAct],
+    allActionsSoFar: [...h99AllActs, rivAllInAct],
+    lastAggressor: rivAllInAct,
+    legalActions: { canFold: true, canCall: true, canRaise: false },
+    chosenAction: { type: 'fold', amount: 0, toAmount: 0 }
+  });
+  assert.ok(!/future betting obligations/i.test(h99FacingRivAllIn.explanation), `River all-in explanation must NEVER mention future betting obligations: ${h99FacingRivAllIn.explanation}`);
+  assert.ok(!/2 (?:other )?players (?:are|were) already all-in/i.test(h99FacingRivAllIn.explanation), `Must NOT double-count current all-in bettor as "2 players already all-in": ${h99FacingRivAllIn.explanation}`);
+  assert.ok(/1 other player was already all-in/i.test(h99FacingRivAllIn.explanation), `Should accurately report 1 other prior all-in player: ${h99FacingRivAllIn.explanation}`);
+
+  // 3b. AI Hand Summary after showdown reports exact Start stack AND End stack cleanly (no contradiction when an all-in player wins the pot!)
+  const summaryAfterWin = buildAiHandSummary({
+    handNumber: 99,
+    smallBlind: 5,
+    bigBlind: 10,
+    startingStack: 1000,
+    street: 'showdown',
+    pot: 1590,
+    handComplete: true,
+    board: parseCards('Qs Td 3c 5s Jh'),
+    players: [
+      { seat: 0, isHuman: true, name: 'You', position: 'CO', stack: 6770, handStartStack: 7300, totalBet: 530, holeCards: parseCards('Ks Qc'), folded: false, allIn: false },
+      { seat: 1, isHuman: false, name: 'Marcus', position: 'HJ', archetype: 'Loose-Passive', stack: 1590, handStartStack: 530, totalBet: 530, holeCards: parseCards('Ah Kh'), folded: false, allIn: true },
+      { seat: 2, isHuman: false, name: 'Brenda', position: 'BTN', archetype: 'Calling Station', stack: 730, handStartStack: 1260, totalBet: 530, holeCards: parseCards('Qd 9d'), folded: false, allIn: false }
+    ],
+    actions: h99AllActs,
+    showdown: {
+      uncontested: false,
+      payouts: { 0: 0, 1: 1590, 2: 0 },
+      potResults: [{ name: 'Main Pot', amount: 1590, winnerSeats: [1], winningLabel: 'Straight' }]
+    }
+  }, { actionLog: [] });
+  assert.ok(/Marcus.*Start stack: \$5\.30 \| End stack: \$15\.90/.test(summaryAfterWin), `All-in winner summary must show Start stack ($5.30) and End stack ($15.90) separately:\n${summaryAfterWin}`);
+  assert.ok(/You \(CO\).*Start stack: \$73\.00 \| End stack: \$67\.70/.test(summaryAfterWin), `Hero summary must show Start and End stacks cleanly:\n${summaryAfterWin}`);
+});
